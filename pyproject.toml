@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mindsports-studio"
+version = "0.1.0"
+description = "A desktop platform integrating many mind sports"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+chess = ["chess>=2.0"]
+dev = ["ruff>=0.6", "chess>=2.0"]
+
+[project.scripts]
+mindsports = "mindsports.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "program"}
+
+[tool.setuptools.packages.find]
+where = ["program"]
+include = ["mindsports*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
