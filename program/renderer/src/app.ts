@@ -1413,7 +1413,8 @@ export class App {
               </div>
             </div>
             <p class="hint">
-              自定义引擎的参考等级分由你提供；可点击“测定并保存”，用一轮快速校准估算等级分。
+              自定义引擎的参考等级分由你提供；可点击“对战校准并保存”，让该引擎与已知棋力的
+              Stockfish（按不同 UCI_Elo 基准）及内置引擎进行若干盘快棋，根据战绩估算并保存参考等级分。
               内置 Stockfish 可在沙盒模式的“引擎棋力校对”面板中快速调节目标等级分。
             </p>
           </section>
@@ -1472,7 +1473,7 @@ export class App {
             canMeasure || (engine.kind === "uci" && !engine.builtin_default)
               ? `<button type="button" class="small" data-app-action="engine-measure" data-engine-id="${escapeHtml(
                   engine.id,
-                )}" ${measureDisabled ? "disabled" : ""}>${measuring ? "测定中…" : "测定并保存"}</button>`
+                )}" ${measureDisabled ? "disabled" : ""}>${measuring ? "校准中…" : "对战校准并保存"}</button>`
               : ""
           }
           ${
@@ -1537,12 +1538,21 @@ export class App {
       });
       const measurement = response.measurement;
       if (measurement) {
-        const methodLabel =
-          measurement.method === "builtin" ? "内置引擎参考值" : "快速校准对局估算";
-        this.toast(
-          `测得等级分 ${measurement.rating}（${methodLabel}），已保存为参考等级分`,
-          "info",
-        );
+        if (measurement.method === "builtin") {
+          this.toast(`内置引擎参考等级分 ${measurement.rating}`, "info");
+        } else {
+          const games = measurement.games ?? 0;
+          const record =
+            games > 0
+              ? `（${games} 局：${measurement.wins ?? 0} 胜 ${measurement.draws ?? 0} 和 ${
+                  measurement.losses ?? 0
+                } 负）`
+              : "";
+          this.toast(
+            `对战校准完成：等级分 ${measurement.rating}${record}，已保存`,
+            "info",
+          );
+        }
       }
       await this.refreshOptions(false);
     } catch (error) {

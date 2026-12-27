@@ -34,7 +34,19 @@ STOCKFISH_ELO_MAX = 3190
 # player rating is mapped onto the bundled Stockfish UCI_Elo range.
 DEFAULT_PLAYER_RATING = 1500
 
-_RATING_RE = re.compile(r"Estimated rating:\s*(\d+)")
+_SCORE_RE = re.compile(r"\bscore (cp|mate) (-?\d+)")
+_CALIBRATION_OPENINGS: tuple[tuple[str, ...], ...] = (
+    ("e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "a7a6"),
+    ("e2e4", "c7c5", "g1f3", "d7d6", "d2d4", "c5d4"),
+    ("d2d4", "d7d5", "c2c4", "e7e6", "b1c3", "g8f6"),
+    ("e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "f8c5"),
+    ("e2e4", "e7e6", "d2d4", "d7d5", "b1c3", "g8f6"),
+    ("d2d4", "g8f6", "c2c4", "g7g6", "b1c3", "d7d5"),
+    ("e2e4", "c7c6", "d2d4", "d7d5", "b1c3", "d5e4"),
+    ("c2c4", "e7e5", "b1c3", "g8f6", "g2g3", "d7d5"),
+)
+_CALIBRATION_RATING_MIN = 100
+_CALIBRATION_RATING_MAX = 3600
 
 
 def data_dir() -> Path:
@@ -168,71 +180,303 @@ def rating_to_elo(rating: int) -> int:
     return max(STOCKFISH_ELO_MIN, min(STOCKFISH_ELO_MAX, int(round(rating))))
 
 
-def estimate_stockfish_rating(binary: Path | str, *, nodes: int = 100_000) -> int:
-    """Estimate an engine's strength for the sandbox rating helper.
+def _calibration_anchor(rating: float) -> tuple[int, str]:
+    """Pick the nearest known-strength anchor for the current estimate.
 
-    Some engines expose a self-estimated rating line; otherwise a short
-    calibrated match against the built-in Minimax player is used.  The result
-    is only a reference value and the user can always edit it manually.
+    Stockfish can be limited to any UCI_Elo between 1320 and 3190.  For weaker
+    engines the built-in Random (400), Greedy (800) and Minimax (1200) players
+    provide lower anchors.
     """
-    try:
-        proc = subprocess.run(
-            [str(binary)],
-            input=(
-                "uci\n"
-                "setoption name UCI_Elo 2000\n"
-                "position startpos\n"
-                f"go nodes {int(nodes)}\n"
-                "quit\n"
-            ),
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise RuntimeError(f"could not run engine: {exc}") from exc
-    match = _RATING_RE.search(proc.stdout or "")
-    if match:
-        return int(match.group(1))
-    return estimate_elo_from_matches(binary)
+    candidates: list[tuple[int, str]] = [
+        (400, "random"),
+        (800, "greedy"),
+        (1200, "minimax"),
+    ]
+    stockfish_rating = max(
+        STOCKFISH_ELO_MIN,
+        min(STOCKFISH_ELO_MAX, int(round(rating))),
+    )
+    candidates.append((stockfish_rating, "stockfish"))
+    return min(candidates, key=lambda item: (abs(item[0] - rating), item[1] != "stockfish"))
 
 
-def estimate_elo_from_matches(
-    binary: Path | str, *, games: int = 4, time_limit: float = 0.04
+def _fit_rating(
+    observations: list[tuple[int, float]],
+    *,
+    fallback: float,
+    lo: float = _CALIBRATION_RATING_MIN,
+    hi: float = _CALIBRATION_RATING_MAX,
 ) -> int:
-    """Calibrated mini-match against built-in Minimax (depth 2, anchor ~1500)."""
+    """Maximum-likelihood Elo estimate from match scores against anchors."""
+    if not observations:
+        return int(round(fallback))
+    if all(score >= 0.999 for _, score in observations):
+        return int(round(min(hi, max(anchor for anchor, _ in observations) + 400)))
+    if all(score <= 0.001 for _, score in observations):
+        return int(round(max(lo, min(anchor for anchor, _ in observations) - 400)))
+
+    def log_likelihood(rating: float) -> float:
+        total = 0.0
+        for anchor, score in observations:
+            exponent = max(-12.0, min(12.0, (anchor - rating) / 400.0))
+            probability = 1.0 / (1.0 + 10.0 ** exponent)
+            probability = max(1e-6, min(1.0 - 1e-6, probability))
+            total += score * math.log(probability) + (1.0 - score) * math.log(1.0 - probability)
+        return total
+
+    best_rating = float(fallback)
+    best_value = -1e18
+    coarse = range(int(lo), int(hi) + 1, 25)
+    for candidate in coarse:
+        value = log_likelihood(float(candidate))
+        if value > best_value:
+            best_value = value
+            best_rating = float(candidate)
+    for candidate in range(max(int(lo), int(best_rating) - 25), min(int(hi), int(best_rating) + 25) + 1):
+        value = log_likelihood(float(candidate))
+        if value > best_value:
+            best_value = value
+            best_rating = float(candidate)
+    return int(round(best_rating))
+
+
+def _play_calibration_game(
+    target: "UCIEngine",
+    anchor: Any,
+    *,
+    target_is_white: bool,
+    opening: tuple[str, ...],
+    move_time: float,
+    max_plies: int,
+    evaluator: "UCIEngine",
+) -> float:
+    """Play one short game and return the target's score (1 / 0.5 / 0)."""
+    chess = require_chess()
+    board = chess.Board()
+    for uci in opening:
+        try:
+            board.push(chess.Move.from_uci(uci))
+        except ValueError:
+            break
+    target_color = chess.WHITE if target_is_white else chess.BLACK
+    target_new_game = True
+    anchor_new_game = True
+    failed_mover: bool | None = None
+    while not board.is_game_over(claim_draw=True) and board.ply() < max_plies:
+        mover_is_target = board.turn == target_color
+        engine = target if mover_is_target else anchor
+        try:
+            if mover_is_target:
+                move = engine.choose_move(
+                    board,
+                    time_limit=move_time,
+                    depth=0,
+                    new_game=target_new_game,
+                )
+                target_new_game = False
+            elif isinstance(engine, UCIEngine):
+                move = engine.choose_move(
+                    board,
+                    time_limit=move_time,
+                    depth=0,
+                    new_game=anchor_new_game,
+                )
+                anchor_new_game = False
+            else:
+                move = engine.choose_move(board, time_limit=move_time)
+        except Exception:  # noqa: BLE001 - broken engine loses the game
+            move = None
+        if move is None or move not in board.legal_moves:
+            failed_mover = mover_is_target
+            break
+        board.push(move)
+    if failed_mover is not None:
+        return 0.0 if failed_mover else 1.0
+    outcome = board.outcome(claim_draw=True)
+    if outcome is not None:
+        if outcome.winner is None:
+            return 0.5
+        return 1.0 if outcome.winner == target_color else 0.0
+    # Adjudicate long games with a full-strength Stockfish evaluation.
+    cp_white = evaluator.evaluate_white(board, depth=7)
+    if cp_white is None:
+        return 0.5
+    target_cp = cp_white if target_color == chess.WHITE else -cp_white
+    if target_cp >= 150:
+        return 1.0
+    if target_cp <= -150:
+        return 0.0
+    return 0.5
+
+
+def calibrate_engine_rating(
+    binary: Path | str,
+    *,
+    anchor_binary: Path | str,
+    initial_rating: int = DEFAULT_PLAYER_RATING,
+    games: int = 8,
+    move_time: float = 0.015,
+    max_plies: int = 70,
+) -> dict[str, Any]:
+    """Calibrate an engine by playing games against known-strength anchors.
+
+    The candidate plays short games (alternating colours and varied openings)
+    against Stockfish limited to known UCI_Elo strengths (or the built-in
+    lower anchors).  Its rating is estimated from the match score and the
+    anchors are adjusted each round near the current estimate.
+    """
     from .players import BuiltinEngine, BuiltinSpec
 
-    engine = UCIEngine(binary)
-    builtin = BuiltinEngine(BuiltinSpec("minimax", depth=2))
     chess = require_chess()
-    anchor = 1500
-    score = 0.0
-    played = 0
+    target_binary = Path(binary).expanduser().resolve()
+    anchor_path = Path(anchor_binary).expanduser().resolve()
+    if not target_binary.is_file():
+        raise ValueError("UCI engine binary not found")
+    if not anchor_path.is_file():
+        raise ValueError("calibration anchor engine not found (install Stockfish)")
+
+    total_games = max(2, min(20, int(games) // 2 * 2))
+    move_time = max(0.005, min(0.5, float(move_time)))
+    max_plies = max(20, min(140, int(max_plies)))
+
+    target = UCIEngine(
+        target_binary,
+        name="Candidate",
+        strength=Strength(
+            skill_level=20,
+            target_elo=None,
+            depth=0,
+            time_limit=move_time,
+            threads=1,
+            hash_mb=16,
+        ),
+    )
+    anchor_uci: UCIEngine | None = None
+    evaluator: UCIEngine | None = None
+    observations: list[tuple[int, float]] = []
+    anchor_stats: dict[tuple[int, str], dict[str, Any]] = {}
+    wins = draws = losses = 0
+    estimate = float(max(STOCKFISH_ELO_MIN, min(STOCKFISH_ELO_MAX, int(initial_rating))))
     try:
-        for index in range(max(1, games)):
-            board = chess.Board()
-            engine_color = chess.WHITE if index % 2 == 0 else chess.BLACK
-            while not board.is_game_over(claim_draw=True) and board.ply() < 60:
-                if board.turn == engine_color:
-                    move = engine.choose_move(board, time_limit=time_limit, depth=4)
+        ready, message = target.ping()
+        if not ready:
+            raise RuntimeError(f"候选引擎无法启动：{message}")
+        evaluator = UCIEngine(
+            anchor_path,
+            name="CalibrationEvaluator",
+            strength=Strength(
+                skill_level=20,
+                target_elo=None,
+                depth=0,
+                time_limit=move_time + 0.05,
+                threads=1,
+                hash_mb=16,
+            ),
+        )
+        for round_index in range(total_games // 2):
+            anchor_rating, anchor_kind = _calibration_anchor(estimate)
+            if anchor_kind == "stockfish":
+                if anchor_uci is None:
+                    anchor_uci = UCIEngine(
+                        anchor_path,
+                        name="Anchor Stockfish",
+                        strength=Strength(
+                            target_elo=anchor_rating,
+                            depth=0,
+                            time_limit=move_time,
+                            threads=1,
+                            hash_mb=16,
+                        ),
+                    )
                 else:
-                    move = builtin.choose_move(board, time_limit=time_limit, depth=2)
-                if move is None or move not in board.legal_moves:
-                    break
-                board.push(move)
-            outcome = board.outcome(claim_draw=True)
-            played += 1
-            if outcome is None:
-                score += 0.5
-            elif outcome.winner == engine_color:
-                score += 1.0
+                    anchor_uci.set_strength(
+                        Strength(
+                            target_elo=anchor_rating,
+                            depth=0,
+                            time_limit=move_time,
+                            threads=1,
+                            hash_mb=16,
+                        )
+                    )
+                anchor_engine: Any = anchor_uci
+                anchor_name = "Stockfish"
+            else:
+                anchor_engine = BuiltinEngine(
+                    BuiltinSpec(anchor_kind, depth=2 if anchor_kind == "minimax" else 0)
+                )
+                anchor_name = {
+                    "random": "Random",
+                    "greedy": "Greedy",
+                    "minimax": "Minimax",
+                }.get(anchor_kind, anchor_kind)
+            for pair_index in range(2):
+                game_index = round_index * 2 + pair_index
+                opening = _CALIBRATION_OPENINGS[game_index % len(_CALIBRATION_OPENINGS)]
+                score = _play_calibration_game(
+                    target,
+                    anchor_engine,
+                    target_is_white=(game_index % 2 == 0),
+                    opening=opening,
+                    move_time=move_time,
+                    max_plies=max_plies,
+                    evaluator=evaluator,
+                )
+                observations.append((anchor_rating, score))
+                if score >= 0.999:
+                    wins += 1
+                elif score <= 0.001:
+                    losses += 1
+                else:
+                    draws += 1
+                key = (anchor_rating, anchor_kind)
+                stat = anchor_stats.setdefault(
+                    key,
+                    {
+                        "rating": anchor_rating,
+                        "engine": anchor_name,
+                        "games": 0,
+                        "wins": 0,
+                        "draws": 0,
+                        "losses": 0,
+                    },
+                )
+                stat["games"] += 1
+                if score >= 0.999:
+                    stat["wins"] += 1
+                elif score <= 0.001:
+                    stat["losses"] += 1
+                else:
+                    stat["draws"] += 1
+            estimate = float(
+                _fit_rating(observations, fallback=estimate, lo=_CALIBRATION_RATING_MIN, hi=_CALIBRATION_RATING_MAX)
+            )
     finally:
-        engine.close()
-    if played == 0:
-        return anchor
-    fraction = max(0.05, min(0.95, score / played))
-    return int(round(anchor + 400.0 * math.log10(fraction / (1.0 - fraction))))
+        if anchor_uci is not None:
+            anchor_uci.close()
+        if evaluator is not None:
+            evaluator.close()
+        target.close()
+
+    played = len(observations)
+    score_total = sum(score for _, score in observations)
+    rating = _fit_rating(
+        observations,
+        fallback=estimate,
+        lo=_CALIBRATION_RATING_MIN,
+        hi=_CALIBRATION_RATING_MAX,
+    )
+    anchors = sorted(anchor_stats.values(), key=lambda item: item["rating"])
+    return {
+        "rating": int(rating),
+        "method": "match_vs_anchor",
+        "games": played,
+        "wins": wins,
+        "draws": draws,
+        "losses": losses,
+        "score": round(score_total, 2),
+        "anchors": anchors,
+        "move_time": move_time,
+    }
 
 
 @dataclass
@@ -372,18 +616,51 @@ class UCIEngine:
             self._send("isready")
             self._read_until(lambda text: text == "readyok")
 
+    def evaluate_white(self, board: Any, *, depth: int = 7) -> int | None:
+        """Return a quick Stockfish evaluation in centipawns (White's view)."""
+        with self._lock:
+            chess = require_chess()
+            self._ensure()
+            self._send(f"position fen {board.fen()}")
+            self._send(f"go depth {max(1, int(depth))}")
+            proc = self._ensure()
+            assert proc.stdout is not None
+            score: int | None = None
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline:
+                line = proc.stdout.readline()
+                if not line:
+                    break
+                text = line.strip()
+                match = _SCORE_RE.search(text)
+                if match:
+                    kind, raw_value = match.group(1), int(match.group(2))
+                    if kind == "cp":
+                        score = raw_value
+                    else:
+                        score = 100_000 if raw_value > 0 else -100_000
+                if text.startswith("bestmove "):
+                    break
+            if score is None:
+                return None
+            if board.turn == chess.BLACK:
+                score = -score
+            return score
+
     def choose_move(
         self,
         board: Any,
         *,
         time_limit: float | None = None,
         depth: int | None = None,
+        new_game: bool = True,
     ) -> Any:
         """Search the position and return a legal ``chess.Move`` (or ``None``)."""
         with self._lock:
             require_chess()
             self._ensure()
-            self._send("ucinewgame")
+            if new_game:
+                self._send("ucinewgame")
             self._send(f"position fen {board.fen()}")
             limit_depth = depth if depth is not None else self.strength.depth
             limit_time = (

@@ -167,11 +167,26 @@ export interface ChessOptions {
   };
 }
 
+export interface EngineMeasurementAnchor {
+  rating: number;
+  engine: string;
+  games: number;
+  wins: number;
+  draws: number;
+  losses: number;
+}
+
 export interface EngineMeasurement {
   engine_id: string;
   rating: number;
   method: string;
   stored: boolean;
+  games?: number;
+  wins?: number;
+  draws?: number;
+  losses?: number;
+  score?: number;
+  anchors?: EngineMeasurementAnchor[];
 }
 
 export type ProfileResponse = Partial<ChessOptions> & {

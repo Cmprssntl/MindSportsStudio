@@ -15,8 +15,9 @@ Two top-level modes share the same board/action protocol:
 
 The built-in Stockfish 19 binary is discovered automatically or supplied by the
 user as a custom UCI executable.  A human-provided rating is stored per engine;
-sandbox mode can measure a temporary one via ``measure_engine`` (UCI engines
-report Stockfish's ``Estimated rating`` for a node budget).
+``measure_engine`` calibrates a UCI engine by playing short matches against
+known-strength anchors (Stockfish at UCI_Elo levels and built-in engines) and
+estimating its Elo from the score.
 """
 
 from __future__ import annotations
@@ -50,9 +51,9 @@ from .engines import (
     Strength,
     UCIEngine,
     bundled_stockfish_path,
+    calibrate_engine_rating,
     data_dir,
     download_stockfish,
-    estimate_stockfish_rating,
     find_engine_binary,
     rating_to_elo,
 )
@@ -791,6 +792,13 @@ class EnginePlayer:
 
     def set_strength(self, strength: Strength) -> None:
         self.strength = strength
+        if self._builtin is not None:
+            self._builtin = BuiltinEngine(
+                BuiltinSpec(
+                    self.record.builtin,
+                    depth=max(1, self.strength.depth or 2),
+                )
+            )
         if self._uci is not None:
             self._uci.set_strength(strength)
 
@@ -2591,22 +2599,37 @@ class ChessGame:
     def remove_engine(self, engine_id: str) -> bool:
         return self.store.remove_engine(engine_id)
 
-    def measure_engine(self, engine_id: str, *, nodes: int = 100_000) -> dict[str, Any]:
+    def measure_engine(
+        self,
+        engine_id: str,
+        *,
+        games: int = 8,
+        move_time: float = 0.015,
+    ) -> dict[str, Any]:
         record = self.store.get_engine(engine_id)
         if record is None:
             raise KeyError(engine_id)
         if record.kind == "builtin":
-            return {"engine_id": engine_id, "rating": record.rating, "method": "builtin"}
+            return {
+                "engine_id": engine_id,
+                "rating": record.rating,
+                "method": "builtin",
+                "games": 0,
+            }
         binary = find_engine_binary(record.path or None)
         if binary is None:
             raise ValueError("UCI engine binary not found")
-        rating = estimate_stockfish_rating(binary, nodes=nodes)
-        return {
-            "engine_id": engine_id,
-            "rating": rating,
-            "method": "match_vs_minimax_d2",
-            "stored": False,
-        }
+        anchor_binary = find_engine_binary(None)
+        if anchor_binary is None:
+            raise ValueError("校准对局需要可用的 Stockfish 作为基准引擎")
+        result = calibrate_engine_rating(
+            binary,
+            anchor_binary=anchor_binary,
+            initial_rating=record.rating,
+            games=games,
+            move_time=move_time,
+        )
+        return {"engine_id": engine_id, **result}
 
     def reset_career(self) -> dict[str, Any]:
         with self._lock:
@@ -2661,7 +2684,9 @@ class ChessGame:
             return {"ok": True, "removed": removed, **self.options()}
         if op == "measure_engine":
             measured = self.measure_engine(
-                str(payload["id"]), nodes=int(payload.get("nodes") or 100_000)
+                str(payload["id"]),
+                games=int(payload.get("games") or 8),
+                move_time=float(payload.get("move_time") or 0.015),
             )
             store = bool(payload.get("store"))
             if store:

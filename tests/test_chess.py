@@ -90,6 +90,78 @@ class ChessPluginTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.add_engine(name="Bad", path="/no/such/engine", rating=1500)
 
+    def test_match_based_calibration_estimation_and_store(self) -> None:
+        from unittest.mock import patch
+
+        from mindsports.backend.chess import engines as engine_mod
+
+        # An even score against an anchor keeps the estimate at the anchor.
+        self.assertEqual(
+            engine_mod._fit_rating([(2000, 0.5), (2000, 0.5)], fallback=1500),
+            2000,
+        )
+        mixed = engine_mod._fit_rating([(1500, 1.0), (2200, 0.0)], fallback=1500)
+        self.assertGreaterEqual(mixed, 1750)
+        self.assertLessEqual(mixed, 1950)
+        # All wins/losses extrapolate by 400 points from the strongest/weakest
+        # anchor while staying inside the calibration bounds.
+        self.assertEqual(engine_mod._fit_rating([(1500, 1.0)], fallback=1500), 1900)
+        self.assertEqual(engine_mod._fit_rating([(1320, 0.0)], fallback=1500), 920)
+        # Anchor selection uses Stockfish in its UCI_Elo range and built-ins
+        # for lower ratings.
+        self.assertEqual(engine_mod._calibration_anchor(2000), (2000, "stockfish"))
+        self.assertEqual(engine_mod._calibration_anchor(900), (800, "greedy"))
+        self.assertEqual(engine_mod._calibration_anchor(300), (400, "random"))
+
+        added = self.game.handle(
+            {
+                "op": "add_engine",
+                "name": "Calibrated",
+                "path": sys.executable,
+                "rating": 1500,
+            }
+        )["engine"]
+        fake_result = {
+            "rating": 1960,
+            "method": "match_vs_anchor",
+            "games": 8,
+            "wins": 4,
+            "draws": 2,
+            "losses": 2,
+            "score": 5.0,
+            "anchors": [
+                {
+                    "rating": 1900,
+                    "engine": "Stockfish",
+                    "games": 8,
+                    "wins": 4,
+                    "draws": 2,
+                    "losses": 2,
+                }
+            ],
+        }
+        with patch(
+            "mindsports.backend.chess.session.find_engine_binary",
+            side_effect=lambda path=None: Path(sys.executable),
+        ), patch(
+            "mindsports.backend.chess.session.calibrate_engine_rating",
+            return_value=fake_result,
+        ) as calibrator:
+            response = self.game.handle(
+                {"op": "measure_engine", "id": added["id"], "store": True}
+            )
+        self.assertTrue(calibrator.called)
+        measurement = response["measurement"]
+        self.assertEqual(measurement["rating"], 1960)
+        self.assertEqual(measurement["method"], "match_vs_anchor")
+        self.assertEqual(measurement["games"], 8)
+        self.assertTrue(measurement["stored"])
+        self.assertEqual(self.store.get_engine(added["id"]).rating, 1960)
+        calibrated = next(
+            item for item in response["engines"] if item["id"] == added["id"]
+        )
+        self.assertEqual(calibrated["rating"], 1960)
+
     def test_ranked_career_changes_rating(self) -> None:
         session = self.game.create_session(
             {

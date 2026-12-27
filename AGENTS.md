@@ -153,7 +153,12 @@ packages from `program/` (`package-dir = {"" = "program"}`).
    Bundled Stockfish 19 lives at `resources/vendor/stockfish/stockfish`
    (gitignored) and falls back to `<data>/engines/stockfish` then `PATH`; custom
    engine paths never silently fall back to the bundled binary. Engine
-   results/moves are validated against `board.legal_moves`.
+   results/moves are validated against `board.legal_moves`. Engine
+   calibration (`measure_engine` → `engines.calibrate_engine_rating`) plays
+   short alternating-colour games against known-strength anchors (Stockfish
+   restricted through UCI_Elo 1320–3190, or built-in Random/Greedy/Minimax
+   below that), adjudicates long games with a full-strength Stockfish eval,
+   and fits the candidate Elo by maximum likelihood from the match scores.
 7. **Runtime/data dirs** are resolved only through `paths.py`:
    `data/` (portable default, OS fallback when read-only) contains `runtime/`,
    `engines/`, `chess_profiles.json`; `runtime/` holds `daemon.lock`,

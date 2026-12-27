@@ -157,7 +157,9 @@ python3 scripts/install_browser.py --force   # 强制重新下载
   页不显示逻辑层连接状态提示；页面顶部/底部留白与标题页垂直居中随视口与缩放自适应。
   点击“退出”调用 `POST /api/app/exit`，前端检测到退出请求后正常关闭整个进程链。
 - **引擎**：内置 Stockfish 19；也支持自定义 UCI 引擎。自定义引擎的参考等级分由用户填写；
-  沙盒模式下可点击“测定并保存”用一轮快速校准对局估算等级分。
+  在国际象棋“设置”中可点击“对战校准并保存”：让候选引擎与已知棋力的 Stockfish
+  （按当前估计值设置不同 UCI_Elo 基准，弱引擎则使用内置 Random/Greedy/Minimax 基准）
+  进行多盘交替执子、不同开局的快棋，根据战绩用 Elo 最大似然估计计算并保存参考等级分。
   - 项目内置二进制位于 `resources/vendor/stockfish/stockfish`（随资源准备，
     已 `.gitignore`），查找顺序：该路径 → 用户数据目录 `data/engines/stockfish`
     → `PATH`；
