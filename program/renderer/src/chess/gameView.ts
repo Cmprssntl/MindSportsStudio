@@ -58,6 +58,7 @@ export class ChessGameView {
   private showAnnotations = true;
   private replayPly: number | null = null;
   private pendingAnimation: BoardAnimation | null = null;
+  private animationDurationMs = 400;
   private lastBoardSignature: string | null = null;
   private sidebarCollapsed = false;
   private clockTimer: number | null = null;
@@ -99,11 +100,17 @@ export class ChessGameView {
     options: ChessOptions,
     initialView: SessionView,
     callbacks: GameViewCallbacks,
+    animationDurationMs = 400,
   ) {
     this.container = container;
     this.options = options;
     this.session = initialView;
     this.callbacks = callbacks;
+    this.animationDurationMs = Math.max(0, Math.round(animationDurationMs));
+  }
+
+  setAnimationDuration(ms: number): void {
+    this.animationDurationMs = Math.max(0, Math.round(ms));
   }
 
   get activeSessionId(): string {
@@ -476,6 +483,7 @@ export class ChessGameView {
   }
 
   private buildAnimation(prev: ChessSnapshot, next: ChessSnapshot): BoardAnimation | null {
+    if (this.animationDurationMs <= 0) return null;
     const previousMoves = prev.moves;
     const nextMoves = next.moves;
     if (nextMoves.length <= previousMoves.length) return null;
@@ -530,7 +538,10 @@ export class ChessGameView {
     const hasPromotion = nextMoves
       .slice(previousMoves.length)
       .some((move) => Boolean(move.promotion));
-    return { moves, duration: hasPromotion ? 280 : 220 };
+    return {
+      moves,
+      duration: this.animationDurationMs + (hasPromotion ? 60 : 0),
+    };
   }
 
   private async performAction(action: Record<string, unknown>): Promise<boolean> {

@@ -123,10 +123,12 @@ packages from `program/` (`package-dir = {"" = "program"}`).
    select with career above sandbox, collapsible/scrollable career data, no
    switch-mode on select → setup/settings → game) and `chess/gameView.ts`
    (focused board + collapsible sidebar; switch-mode + back-title live on the
-   game page). General settings (title page → 通用设置) hold UI scale: CSS zoom
-   plus `--ui-scale` for viewport-height compensation, default 110%, persisted
-   via `GET/POST /api/settings` to `<data>/settings.json`; `localStorage` is only
-   a fallback because the backend port changes per run. Chess settings keep
+   game page). General settings (title page → 通用设置) hold UI scale (CSS zoom
+   plus `--ui-scale` for viewport-height compensation, default 110%) and move
+   animation duration (`animation_ms`, options 0/200/400/650/900, default 400),
+   persisted via `GET/POST /api/settings` to `<data>/settings.json`;
+   `localStorage` is only a fallback because the backend port changes per run.
+   Chess settings keep
    engine management + board annotation preference. Native `<select>` is
    avoided because headless-shell/Tk cannot interact with its popup; use the
    in-page `.cselect` dropdown. `POST /api/app/exit` writes
