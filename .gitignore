@@ -1,0 +1,22 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.ruff_cache/
+
+# Program source build products
+program/renderer/node_modules/
+program/renderer/tsconfig.tsbuildinfo
+
+# Runtime resources are rebuilt/provisioned locally
+resources/renderer/
+resources/vendor/*
+!resources/vendor/.gitkeep
+
+# Portable user data / logs (distribution default data root)
+data/*
+!data/.gitkeep
+
+# Packaged launcher artifacts
+bin/*
+!bin/.gitkeep
