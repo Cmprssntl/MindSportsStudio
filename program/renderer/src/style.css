@@ -433,12 +433,22 @@ button.link-btn {
   visibility: hidden;
 }
 
-.animation-piece {
+.animation-piece,
+.animation-captured {
   position: absolute;
-  z-index: 8;
   width: 12.5%;
   height: 12.5%;
   margin: 0;
+}
+
+.animation-piece {
+  z-index: 8;
+  will-change: transform;
+}
+
+.animation-captured {
+  z-index: 7;
+  will-change: opacity;
 }
 
 .board-arrow-layer {

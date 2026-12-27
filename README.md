@@ -51,7 +51,7 @@ MindSportsStudio/
 │   ├── engines/              # 用户下载/自定义引擎
 │   ├── chess_profiles.json   # 生涯等级分/历史（运行后生成）
 │   ├── chess_active_game.json # 未结束的生涯对局存档（运行后生成）
-│   └── settings.json         # 应用界面设置（如界面缩放，运行后生成）
+│   └── settings.json         # 应用设置（界面缩放、着子动画时长等，运行后生成）
 ├── bin/                      # 打包后的守护进程可执行文件（如 MindSportsStudioDaemon）
 ├── scripts/                  # 构建/安装脚本
 ├── tests/                    # 测试
@@ -151,9 +151,9 @@ python3 scripts/install_browser.py --force   # 强制重新下载
   “返回标题界面”位于棋局页顶部。棋局页专注棋盘，右侧为可折叠侧栏（对局信息、操作
   按钮：悔棋/请和/认输、沙盒提示/暂停/开始下一局、生涯结束后开始下一局、棋谱回放、
   仅沙盒的引擎分析与引擎棋力校对面板）。标题页“通用设置”包含界面大小缩放
-  （80%–150%，默认 110%）与着子动画时长（关闭 / 200 / 400 / 650 / 900 毫秒，
-  默认 400 毫秒），均通过页面内自绘下拉框立即生效，并经 `GET/POST /api/settings`
-  持久化到 `data/settings.json`；国际象棋“设置”页负责引擎管理与棋盘显示。标题
+  （80%–150%，默认 110%）；国际象棋“设置”页负责引擎管理、棋盘显示与着子动画时长
+  （关闭 / 200 / 400 / 650 / 900 毫秒，默认 400 毫秒）。所有选项均通过页面内自绘
+  下拉框立即生效，并经 `GET/POST /api/settings` 持久化到 `data/settings.json`。标题
   页不显示逻辑层连接状态提示；页面顶部/底部留白与标题页垂直居中随视口与缩放自适应。
   点击“退出”调用 `POST /api/app/exit`，前端检测到退出请求后正常关闭整个进程链。
 - **引擎**：内置 Stockfish 19；也支持自定义 UCI 引擎。自定义引擎的参考等级分由用户填写；
@@ -182,7 +182,8 @@ python3 scripts/install_browser.py --force   # 强制重新下载
 `chess/board.ts`；构建输出到 `resources/renderer/`。棋盘使用
 SVG 棋子（源码 `program/renderer/public/pieces/`，构建后复制到
 `resources/renderer/pieces/`）和
-`#f0d9b5`/`#b58863` 棋盘配色，支持着法滑行动画（含王车易位与升变）、合法着法提示、
+`#f0d9b5`/`#b58863` 棋盘配色，支持着法滑行动画（含王车易位与升变，吃子时被吃棋子延迟淡出，
+  连续着法依次播放）、合法着法提示、
 将军/将死/和棋标记、提示与回放箭头、回放吃子标记、着法质量角标及引擎实时评估条。
 着法质量阈值与 ChessDual 一致（`program/mindsports/backend/chess/annotate.py`），后台
 Stockfish 实时分析位于 `program/mindsports/backend/chess/analysis.py`；可用

@@ -9,8 +9,15 @@ export interface BoardAnimationMove {
   type: string;
 }
 
+export interface BoardAnimationCapture {
+  square: string;
+  color: "white" | "black";
+  type: string;
+}
+
 export interface BoardAnimation {
   moves: BoardAnimationMove[];
+  captures?: BoardAnimationCapture[];
   duration?: number;
 }
 
@@ -297,6 +304,36 @@ export function renderBoard(container: HTMLElement, view: BoardView): void {
         .forEach((el) => el.classList.remove("anim-hidden"));
     } else {
       const duration = animation.duration ?? 200;
+      // Keep captured pieces on the board while the attacker travels, then
+      // fade them out right as the moving piece lands.
+      for (const capture of animation.captures ?? []) {
+        const { row, col } = squareToRowCol(capture.square, flipped);
+        const ghost = document.createElement("img");
+        ghost.className = `piece ${capture.color} animation-captured`;
+        ghost.src = pieceImageSrc(capture.color, capture.type);
+        ghost.alt = "";
+        ghost.draggable = false;
+        ghost.style.left = `${col * 12.5}%`;
+        ghost.style.top = `${row * 12.5}%`;
+        container.appendChild(ghost);
+        const fade = ghost.animate(
+          [
+            { opacity: 1, offset: 0 },
+            { opacity: 1, offset: 0.68 },
+            { opacity: 0, offset: 1 },
+          ],
+          {
+            duration,
+            easing: "ease-in",
+            fill: "forwards",
+          },
+        );
+        const removeGhost = () => {
+          if (ghost.isConnected) ghost.remove();
+        };
+        fade.onfinish = removeGhost;
+        fade.oncancel = removeGhost;
+      }
       let remaining = animation.moves.length;
       const finishOne = () => {
         remaining -= 1;
@@ -326,7 +363,7 @@ export function renderBoard(container: HTMLElement, view: BoardView): void {
           ],
           {
             duration,
-            easing: "cubic-bezier(0.2, 0.75, 0.25, 1)",
+            easing: "cubic-bezier(0.22, 0.61, 0.36, 1)",
             fill: "forwards",
           },
         );

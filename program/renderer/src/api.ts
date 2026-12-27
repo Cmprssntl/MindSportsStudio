@@ -40,6 +40,7 @@ export const getCatalog = () => api<{ games: CatalogGame[] }>("/api/catalog");
 
 export interface AppSettings {
   ui_scale?: number;
+  animation_ms?: number;
   [key: string]: unknown;
 }
 

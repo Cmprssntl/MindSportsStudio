@@ -124,14 +124,16 @@ packages from `program/` (`package-dir = {"" = "program"}`).
    switch-mode on select → setup/settings → game) and `chess/gameView.ts`
    (focused board + collapsible sidebar; switch-mode + back-title live on the
    game page). General settings (title page → 通用设置) hold UI scale (CSS zoom
-   plus `--ui-scale` for viewport-height compensation, default 110%) and move
-   animation duration (`animation_ms`, options 0/200/400/650/900, default 400),
-   persisted via `GET/POST /api/settings` to `<data>/settings.json`;
+   plus `--ui-scale` for viewport-height compensation, default 110%). Chess
+   settings keep engine management + board annotation preference + move
+   animation duration (`animation_ms`, options 0/200/400/650/900, default 400).
+   Settings persist via `GET/POST /api/settings` to `<data>/settings.json`;
    `localStorage` is only a fallback because the backend port changes per run.
-   Chess settings keep
-   engine management + board annotation preference. Native `<select>` is
-   avoided because headless-shell/Tk cannot interact with its popup; use the
-   in-page `.cselect` dropdown. `POST /api/app/exit` writes
+   Board animation defers snapshots arriving mid-animation (e.g. fast engine
+   replies), ignores stale responses that would roll back newer snapshots, and
+   animates queued moves sequentially; captures fade out at landing. Native
+   `<select>` is avoided because headless-shell/Tk cannot interact with its
+   popup; use the in-page `.cselect` dropdown. `POST /api/app/exit` writes
    `runtime/exit.request` for normal shutdown.
    The renderer board
    (`program/renderer/src/chess/board.ts`) draws SVG pieces from

@@ -373,7 +373,7 @@ export class App {
   private handleCselectPick(id: string, value: string): void {
     if (id === "general-ui-scale") {
       this.setUiScale(Number(value) || DEFAULT_UI_SCALE);
-    } else if (id === "general-move-animation") {
+    } else if (id === "settings-move-animation") {
       this.setMoveAnimationMs(Number(value));
     } else if (id === "career-color") {
       this.setup.color = value === "black" ? "black" : "white";
@@ -1336,21 +1336,6 @@ export class App {
               )}
               <div class="muted small">当前 <b id="ui-scale-current">${this.uiScale}%</b>；调整整个界面的缩放比例，立即生效并保存到数据目录。</div>
             </div>
-            <div class="field">
-              <label>着子动画</label>
-              ${cselectHtml(
-                "general-move-animation",
-                String(this.moveAnimationMs),
-                MOVE_ANIMATION_OPTIONS.map((option) => ({
-                  value: String(option.value),
-                  label: option.label,
-                  short: option.short,
-                })),
-              )}
-              <div class="muted small">当前 <b id="move-animation-current">${escapeHtml(
-                moveAnimationShort(this.moveAnimationMs),
-              )}</b>；控制棋盘走子动画时长，选择“关闭”可禁用动画。</div>
-            </div>
           </section>
         </main>
       </div>
@@ -1434,6 +1419,21 @@ export class App {
           </section>
           <section class="panel">
             <div class="panel-head"><h2>棋盘显示</h2></div>
+            <div class="field">
+              <label>着子动画</label>
+              ${cselectHtml(
+                "settings-move-animation",
+                String(this.moveAnimationMs),
+                MOVE_ANIMATION_OPTIONS.map((option) => ({
+                  value: String(option.value),
+                  label: option.label,
+                  short: option.short,
+                })),
+              )}
+              <div class="muted small">当前 <b id="move-animation-current">${escapeHtml(
+                moveAnimationShort(this.moveAnimationMs),
+              )}</b>；控制棋盘走子动画时长，选择“关闭”可禁用动画。</div>
+            </div>
             <label class="checkbox-row">
               <input type="checkbox" id="settings-show-annotations" ${
                 showAnnotations ? "checked" : ""

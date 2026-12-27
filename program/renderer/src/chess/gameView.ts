@@ -27,6 +27,7 @@ import {
   renderIdleBoard,
   renderPromotion,
   type BoardAnimation,
+  type BoardAnimationCapture,
   type BoardAnimationMove,
   type BoardView,
 } from "./board";
@@ -59,6 +60,9 @@ export class ChessGameView {
   private replayPly: number | null = null;
   private pendingAnimation: BoardAnimation | null = null;
   private animationDurationMs = 400;
+  private animationInProgress = false;
+  private animationTimer: number | null = null;
+  private deferredView: SessionView | null = null;
   private lastBoardSignature: string | null = null;
   private sidebarCollapsed = false;
   private clockTimer: number | null = null;
@@ -152,7 +156,47 @@ export class ChessGameView {
       window.clearTimeout(this.toastTimer);
       this.toastTimer = null;
     }
+    this.clearAnimationTimer();
+    this.deferredView = null;
     window.removeEventListener("keydown", this.keydownHandler);
+  }
+
+  private clearAnimationTimer(): void {
+    if (this.animationTimer !== null) {
+      window.clearTimeout(this.animationTimer);
+      this.animationTimer = null;
+    }
+    this.animationInProgress = false;
+    this.pendingAnimation = null;
+  }
+
+  private scheduleAnimationEnd(duration: number): void {
+    if (this.animationTimer !== null) {
+      window.clearTimeout(this.animationTimer);
+    }
+    this.animationInProgress = true;
+    this.animationTimer = window.setTimeout(
+      () => this.finishAnimation(),
+      Math.max(0, duration) + 40,
+    );
+  }
+
+  private finishAnimation(): void {
+    this.animationTimer = null;
+    this.animationInProgress = false;
+    const deferred = this.deferredView;
+    this.deferredView = null;
+    if (this.destroyed) return;
+    if (deferred) {
+      // Apply the newest snapshot now that the pieces have landed. It may
+      // contain the opponent's reply, which gets its own move animation.
+      this.updateSession(deferred);
+    } else {
+      // Re-render the settled position cleanly (and pick up any UI toggles
+      // requested while the animation was running).
+      this.lastBoardSignature = null;
+      this.renderState();
+    }
   }
 
   updateOptions(options: ChessOptions): void {
@@ -425,6 +469,7 @@ export class ChessGameView {
   }
 
   private handleReplayControl(action: string): void {
+    if (this.animationInProgress) return;
     const total = this.session.state.moves.length;
     if (total === 0) return;
     const current = this.replayPly ?? total;
@@ -452,7 +497,22 @@ export class ChessGameView {
     if (this.destroyed || !view.state) return;
     if (view.session_id !== this.session.session_id) return;
     const prev = this.session.state;
-    if (!allowReset) {
+    if (allowReset) {
+      this.clearAnimationTimer();
+      this.deferredView = null;
+    } else {
+      if (this.animationInProgress) {
+        // Keep the current move animation intact; apply the newest snapshot
+        // once the piece has landed (e.g. an engine reply arriving while the
+        // human move is still animating). Ignore stale responses that would
+        // roll back a newer snapshot (for example a delayed action response
+        // arriving after the engine's reply SSE event).
+        const reference = this.deferredView ?? this.session;
+        if (view.state.moves.length < reference.state.moves.length) return;
+        if (reference.state.game_over && !view.state.game_over) return;
+        this.deferredView = view;
+        return;
+      }
       if (view.state.moves.length < prev.moves.length) return;
       if (prev.game_over && !view.state.game_over) return;
     }
@@ -477,6 +537,9 @@ export class ChessGameView {
       this.pendingAnimation = animation;
     }
     this.renderState();
+    if (animation) {
+      this.scheduleAnimationEnd(animation.duration ?? this.animationDurationMs);
+    }
     if (view.state.game_over && !wasOver) {
       this.callbacks.onGameOver();
     }
@@ -484,6 +547,13 @@ export class ChessGameView {
 
   private buildAnimation(prev: ChessSnapshot, next: ChessSnapshot): BoardAnimation | null {
     if (this.animationDurationMs <= 0) return null;
+    if (
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      return null;
+    }
     const previousMoves = prev.moves;
     const nextMoves = next.moves;
     if (nextMoves.length <= previousMoves.length) return null;
@@ -495,6 +565,7 @@ export class ChessGameView {
       working.set(piece.square, { color: piece.color, type: piece.type });
     }
     const moves: BoardAnimationMove[] = [];
+    const captures: BoardAnimationCapture[] = [];
     for (const record of nextMoves.slice(previousMoves.length)) {
       const fromPiece = working.get(record.from);
       const fallbackPiece = next.pieces.find((piece) => piece.square === record.to);
@@ -513,8 +584,22 @@ export class ChessGameView {
         type: piece.type,
       });
       working.delete(record.from);
-      if (record.capture_square) working.delete(record.capture_square);
-      else if (record.capture) working.delete(record.to);
+      const captureSquare = record.capture_square
+        ? record.capture_square
+        : record.capture
+          ? record.to
+          : null;
+      if (captureSquare) {
+        const victim = working.get(captureSquare);
+        if (victim) {
+          captures.push({
+            square: captureSquare,
+            color: victim.color,
+            type: victim.type,
+          });
+        }
+        working.delete(captureSquare);
+      }
       working.set(record.to, {
         color: record.color,
         type: record.promotion ?? piece.type,
@@ -540,6 +625,7 @@ export class ChessGameView {
       .some((move) => Boolean(move.promotion));
     return {
       moves,
+      captures,
       duration: this.animationDurationMs + (hasPromotion ? 60 : 0),
     };
   }
@@ -584,10 +670,10 @@ export class ChessGameView {
       const view = await sendAction(sessionId, { type: "clock_tick" });
       if (this.destroyed || !this.session || this.session.session_id !== sessionId) return;
       if (view.state.moves.length < this.session.state.moves.length) return;
-      this.session = view;
       if (view.state.fen !== prevFen || (view.state.game_over && !wasOver)) {
         this.updateSession(view);
       } else {
+        this.session = view;
         this.updateClockDisplay();
         this.updateThinkingDisplay();
       }
@@ -600,6 +686,7 @@ export class ChessGameView {
 
   private handleSquareClick(square: string): void {
     if (!this.session) return;
+    if (this.animationInProgress) return;
     if (this.replayPly !== null) return;
     const state = this.session.state;
     if (
@@ -966,6 +1053,9 @@ export class ChessGameView {
     const view = this.buildBoardView(animation);
     const signature = this.boardSignature(view);
     if (!animation && signature === this.lastBoardSignature) return;
+    // Never replace the board mid-animation for a non-move update (selection,
+    // clock tick, etc.); the board update is applied after landing instead.
+    if (!animation && this.animationInProgress) return;
     this.lastBoardSignature = signature;
     this.pendingAnimation = null;
     renderBoard(this.boardEl, view);
