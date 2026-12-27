@@ -35,6 +35,7 @@ import {
 export interface GameViewCallbacks {
   onSwitchMode: () => void;
   onBackTitle: () => void;
+  onReselectSandbox: () => void;
   onGameOver: () => void;
 }
 
@@ -768,6 +769,13 @@ export class ChessGameView {
       if (!window.confirm(`确定要让${sideLabel(resignColor)}认输吗？`)) return;
       await this.performAction({ type: "resign", color: resignColor });
     } else if (tool === "rematch") {
+      if (state.mode === "sandbox") {
+        // Sandbox rematch returns to the setup page so both sides, engines,
+        // strength, time control and starting FEN can be changed before the
+        // next game.
+        this.callbacks.onReselectSandbox();
+        return;
+      }
       const ok = await this.performAction({ type: "rematch" });
       if (ok) this.toast("新对局已开始", "info");
     }
@@ -903,9 +911,7 @@ export class ChessGameView {
         <button type="button" class="secondary" data-tool="flip">翻转棋盘</button>
         ${
           canRematch
-            ? `<button type="button" class="primary action-wide" data-tool="rematch">${
-                sandbox ? "开始下一局" : "开始下一局"
-              }</button>`
+            ? `<button type="button" class="primary action-wide" data-tool="rematch">开始下一局</button>`
             : ""
         }
       </div>
@@ -1451,7 +1457,7 @@ export class ChessGameView {
       <div class="muted small">${
         state.mode === "career"
           ? "对局已记录到生涯数据，可在右侧开始下一局或查看对局分析。"
-          : "可在右侧开始下一局。"
+          : "可在右侧“开始下一局”重新选择参数。"
       }</div>
     `;
   }

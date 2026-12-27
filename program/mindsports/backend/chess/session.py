@@ -1222,8 +1222,9 @@ class ChessSession:
         self._analysis = self._format_analysis(fen, self._eval_cache.get(fen))
 
     def _postgame_analysis(self) -> None:
-        """Start post-game analysis for career games once they are finished."""
-        if self.mode != "career" or not self._game_over or self._closed:
+        """Analyze every position of a finished game so annotations and ACPL
+        cover the complete game (including sandbox games)."""
+        if not self._game_over or self._closed:
             return
         self._ensure_analyzer()
         if self._analyzer is None:
@@ -1252,23 +1253,23 @@ class ChessSession:
             if is_current:
                 self._analysis = self._format_analysis(fen, result)
             if annotated:
-                self._refresh_career_analysis_stats()
+                self._refresh_analysis_stats()
             if annotated or is_current:
                 self._emit("session_updated", self.snapshot())
 
-    def _refresh_career_analysis_stats(self) -> None:
-        if self.mode != "career" or not self._game_over or not self._history_entry:
+    def _refresh_analysis_stats(self) -> None:
+        if not self._game_over or not self._last_result:
             return
-        result = str(self._last_result.get("result") if self._last_result else "draw")
-        reason = str(
-            self._last_result.get("reason") if self._last_result else self._outcome_reason()
-        )
+        result = str(self._last_result.get("result") or "draw")
+        reason = str(self._last_result.get("reason") or self._outcome_reason())
         stats = self._compute_game_stats(result, reason)
-        entry = self._store.update_history_stats(str(self._history_entry.get("id")), stats)
-        if entry is not None:
-            self._history_entry = entry.public()
-            if self._last_result is not None:
-                self._last_result["stats"] = stats
+        if self.mode == "career" and self._history_entry:
+            entry = self._store.update_history_stats(
+                str(self._history_entry.get("id")), stats
+            )
+            if entry is not None:
+                self._history_entry = entry.public()
+        self._last_result["stats"] = stats
 
     def _outcome_reason(self) -> str:
         return str((self._outcome or {}).get("reason") or "unknown")
@@ -1703,14 +1704,19 @@ class ChessSession:
                     anns = stats["annotations"]
                     anns[category] = int(anns.get(category) or 0) + 1
                     delta = annotation.get("delta_cp")
+                    loss_value = annotation.get("loss_cp")
+                    loss: int | None = None
+                    if loss_value is not None:
+                        loss = max(0, int(loss_value))
+                    elif delta is not None:
+                        loss = max(0, -int(delta))
                     if delta is not None:
-                        delta_int = int(delta)
-                        loss = max(0, -delta_int)
+                        stats["max_move_gain_cp"] = max(
+                            int(stats["max_move_gain_cp"]), int(delta), 0
+                        )
+                    if loss is not None:
                         stats["cp_loss_total"] += loss
                         stats["cp_loss_samples"] += 1
-                        stats["max_move_gain_cp"] = max(
-                            int(stats["max_move_gain_cp"]), delta_int, 0
-                        )
                         stats["max_move_loss_cp"] = max(
                             int(stats["max_move_loss_cp"]), loss
                         )

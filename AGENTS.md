@@ -114,7 +114,13 @@ packages from `program/` (`package-dir = {"" = "program"}`).
    reasons, annotations, ACPL, timings, comeback/blown-lead/move-swing
    records). `offer_draw` ends as draw reason `agreement` when the engine is
    not clearly winning; `undo` pops back to the human turn and counts undos;
-   sandbox `rematch` is allowed mid-game, career `rematch` only after game over.
+   sandbox `rematch` is allowed mid-game in the backend, but the renderer routes
+   the sandbox “开始下一局” button back to the sandbox setup page with the
+   previous parameters preserved so every parameter can be changed; career
+   `rematch` only after game over. ACPL (`avg_cp_loss`) averages each move's
+   optimal-solution evaluation gap (`loss_cp` = max(0, optimal POV eval −
+   post-move POV eval)) and is recomputed for career and sandbox games when
+   post-game analysis arrives.
    Unfinished career games are persisted to `<data>/chess_active_game.json` and
    restored by `ChessGame` on startup (`options.active_career` + resume UI);
    sandbox games are never persisted. Backend also serves `resources/renderer`

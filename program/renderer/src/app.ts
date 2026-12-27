@@ -586,6 +586,9 @@ export class App {
         onBackTitle: () => {
           void this.backToTitle();
         },
+        onReselectSandbox: () => {
+          void this.reselectSandbox();
+        },
         onGameOver: () => {
           void this.refreshOptions(false);
         },
@@ -650,6 +653,14 @@ export class App {
     const next: UiMode = current === "career" ? "sandbox" : "career";
     this.setupMode = next;
     this.lastMode = next;
+    this.screen = "setup";
+    this.renderSetup();
+  }
+
+  private async reselectSandbox(): Promise<void> {
+    if (!(await this.closeActiveGame(false))) return;
+    this.setupMode = "sandbox";
+    this.lastMode = "sandbox";
     this.screen = "setup";
     this.renderSetup();
   }
@@ -1288,7 +1299,7 @@ export class App {
 
   private sandboxSetupHtml(options: ChessOptions): string {
     return `
-      <div class="muted small" style="margin-bottom: 10px">自由选择双方（人类 / 内置引擎 / 自定义 UCI 引擎）与棋力参数。对局中可提示、可分析，并可随时开始下一局。</div>
+      <div class="muted small" style="margin-bottom: 10px">自由选择双方（人类 / 内置引擎 / 自定义 UCI 引擎）与棋力参数。对局中可提示、可分析；点击“开始下一局”可回到本页重新选择参数。</div>
       ${this.sandboxSideHtml(options, "white")}
       ${this.sandboxSideHtml(options, "black")}
       <div class="field">

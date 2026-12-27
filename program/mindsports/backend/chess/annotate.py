@@ -49,16 +49,22 @@ def _make(
     )
 
 
-def normal(*, delta_cp: int | None = None) -> MoveAnnotation:
-    return _make("normal", "", delta_cp=delta_cp, loss_cp=0)
+def normal(
+    *, delta_cp: int | None = None, loss_cp: int | None = None
+) -> MoveAnnotation:
+    return _make("normal", "", delta_cp=delta_cp, loss_cp=loss_cp)
 
 
-def good(*, delta_cp: int | None = None) -> MoveAnnotation:
-    return _make("good", "!", delta_cp=delta_cp, loss_cp=0)
+def good(
+    *, delta_cp: int | None = None, loss_cp: int | None = None
+) -> MoveAnnotation:
+    return _make("good", "!", delta_cp=delta_cp, loss_cp=loss_cp)
 
 
-def brilliant(*, delta_cp: int | None = None) -> MoveAnnotation:
-    return _make("brilliant", "!!", delta_cp=delta_cp, loss_cp=0)
+def brilliant(
+    *, delta_cp: int | None = None, loss_cp: int | None = None
+) -> MoveAnnotation:
+    return _make("brilliant", "!!", delta_cp=delta_cp, loss_cp=loss_cp)
 
 
 def inaccuracy(
@@ -105,10 +111,14 @@ def classify_move(
     if before_cp is None or after_cp is None:
         return None
     sign = 1 if mover_color == "white" else -1
-    before_pov = before_cp * sign
+    # ``before_cp`` is the engine's optimal-play score from the mover's point
+    # of view (the value of the best solution).  ``after_cp`` is the advantage
+    # after the move was actually played.  Their gap is the move's centipawn
+    # loss used for ACPL.
+    optimal_pov = before_cp * sign
     after_pov = after_cp * sign
-    delta = after_pov - before_pov
-    loss = max(0, -delta)
+    delta = after_pov - optimal_pov
+    loss = max(0, optimal_pov - after_pov)
     if best_uci is None and before is not None:
         best_uci = before.get("bestmove")
     is_best = bool(played_uci and best_uci and played_uci == best_uci)
@@ -117,12 +127,12 @@ def classify_move(
     mover_delivers_mate = mate_after is not None and int(mate_after) * sign > 0
     if mover_delivers_mate:
         if is_best or delta >= BRILLIANT_GAIN_CP:
-            return brilliant(delta_cp=delta)
-        return good(delta_cp=delta)
+            return brilliant(delta_cp=delta, loss_cp=loss)
+        return good(delta_cp=delta, loss_cp=loss)
     if is_best:
         if delta >= BRILLIANT_GAIN_CP and after_pov >= -50:
-            return brilliant(delta_cp=delta)
-        return good(delta_cp=delta)
+            return brilliant(delta_cp=delta, loss_cp=loss)
+        return good(delta_cp=delta, loss_cp=loss)
     if loss >= BLUNDER_CP:
         return blunder(delta_cp=delta, loss_cp=loss)
     if loss >= MISTAKE_CP:
@@ -130,5 +140,5 @@ def classify_move(
     if loss >= INACCURACY_CP:
         return inaccuracy(delta_cp=delta, loss_cp=loss)
     if delta >= BRILLIANT_GAIN_CP:
-        return good(delta_cp=delta)
-    return normal(delta_cp=delta)
+        return good(delta_cp=delta, loss_cp=loss)
+    return normal(delta_cp=delta, loss_cp=loss)

@@ -302,6 +302,97 @@ class ChessPluginTests(unittest.TestCase):
         self.assertTrue(mate["moves"][-1]["check"])
         self.assertEqual(mate["outcome"]["winner"], "black")
 
+    def test_average_centipawn_loss_after_move_vs_optimal_solution(self) -> None:
+        from mindsports.backend.chess.annotate import classify_move
+
+        annotation = classify_move(
+            {"cp": 0, "bestmove": "d2d4"},
+            {"cp": -20},
+            "white",
+            "e2e4",
+            "d2d4",
+        )
+        self.assertIsNotNone(annotation)
+        assert annotation is not None
+        self.assertEqual(annotation.category, "normal")
+        self.assertEqual(annotation.delta_cp, -20)
+        self.assertEqual(annotation.loss_cp, 20)
+
+        session = self.game.create_session(
+            {
+                "mode": "sandbox",
+                "sandbox": {
+                    "white": {"id": "human"},
+                    "black": {"id": "human"},
+                },
+                "time_mode": "correspondence",
+            }
+        )
+        session.apply({"type": "move", "move": "e2e4"})
+        session.apply({"type": "move", "move": "e7e5"})
+        session.apply({"type": "move", "move": "g1f3"})
+        start = session.start_fen
+        f0 = session.history[0]["fen"]
+        f1 = session.history[1]["fen"]
+        f2 = session.history[2]["fen"]
+        # White e2e4: optimal value +20, actual after move -80 => loss 100.
+        # White g1f3: optimal value -30, actual after move -90 => loss 60.
+        session._on_analysis_result(
+            start, {"fen": start, "cp": 20, "bestmove": "d2d4", "pv": ["d2d4"], "depth": 10}
+        )
+        session._on_analysis_result(
+            f0, {"fen": f0, "cp": -80, "bestmove": "e7e5", "pv": ["e7e5"], "depth": 10}
+        )
+        session._on_analysis_result(
+            f1, {"fen": f1, "cp": -30, "bestmove": "f1c4", "pv": ["f1c4"], "depth": 10}
+        )
+        session._on_analysis_result(
+            f2, {"fen": f2, "cp": -90, "bestmove": "b8c6", "pv": ["b8c6"], "depth": 10}
+        )
+        session.apply({"type": "resign", "color": "white"})
+        stats = session.snapshot()["last_result"]["stats"]
+        self.assertEqual(stats["cp_loss_samples"], 2)
+        self.assertEqual(stats["cp_loss_total"], 160)
+        self.assertEqual(stats["avg_cp_loss"], 80.0)
+        self.assertEqual(stats["max_move_loss_cp"], 100)
+
+        # Sandbox games also recompute ACPL when post-game analysis arrives.
+        sandbox = self.game.create_session(
+            {
+                "mode": "sandbox",
+                "sandbox": {"white": {"id": "human"}, "black": {"id": "human"}},
+                "time_mode": "correspondence",
+            }
+        )
+        sandbox.apply({"type": "move", "move": "e2e4"})
+        sandbox.apply({"type": "resign", "color": "white"})
+        self.assertIsNone(
+            sandbox.snapshot()["last_result"]["stats"]["avg_cp_loss"]
+        )
+        sandbox._on_analysis_result(
+            sandbox.start_fen,
+            {
+                "fen": sandbox.start_fen,
+                "cp": 10,
+                "bestmove": "d2d4",
+                "pv": ["d2d4"],
+                "depth": 10,
+            },
+        )
+        sandbox._on_analysis_result(
+            sandbox.history[0]["fen"],
+            {
+                "fen": sandbox.history[0]["fen"],
+                "cp": -110,
+                "bestmove": "e7e5",
+                "pv": ["e7e5"],
+                "depth": 10,
+            },
+        )
+        self.assertEqual(
+            sandbox.snapshot()["last_result"]["stats"]["avg_cp_loss"], 120.0
+        )
+
     def test_annotation_pipeline_updates_snapshot_and_pgn(self) -> None:
         session = self.game.create_session(
             {
