@@ -8,10 +8,14 @@ __pycache__/
 program/renderer/node_modules/
 program/renderer/tsconfig.tsbuildinfo
 
-# Runtime resources are rebuilt/provisioned locally
+# Runtime resources are rebuilt locally; the distro Chromium shell is shipped
+# directly in the project (with its license notices), while Stockfish stays
+# locally provisioned.
 resources/renderer/
 resources/vendor/*
 !resources/vendor/.gitkeep
+!resources/vendor/chrome-headless-shell/
+!resources/vendor/chrome-headless-shell/**
 
 # Portable user data / logs (distribution default data root)
 data/*

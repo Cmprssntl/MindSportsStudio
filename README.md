@@ -42,8 +42,8 @@ MindSportsStudio/
 ├── resources/                # 只读资源
 │   ├── renderer/             # 渲染层构建产物（index.html、assets、pieces）
 │   ├── chess/                # 棋类静态资源（图标等）
-│   └── vendor/               # 内置第三方二进制
-│       ├── chrome-headless-shell/<platform>/
+│   └── vendor/               # 内置第三方二进制与许可证
+│       ├── chrome-headless-shell/<platform>/  # 随项目分发的发行版内核 + licenses/
 │       └── stockfish/
 ├── lang/                     # 翻译 JSON（用户可直接查看/修改调试）
 ├── data/                     # 可写用户数据（便携默认）
@@ -92,29 +92,53 @@ MindSportsStudio/
 
 ### 内置无头 Chromium 内核
 
-默认内核是 Google Chrome for Testing 的 `chrome-headless-shell`（固定版本在
-`program/mindsports/browser.py` 的 `CHROME_HEADLESS_SHELL_VERSION`），不需要系统安装
-Chromium/Chrome，也不需要显示器：
+默认内核是随项目分发的 Linux x86_64 `chromium-headless-shell`，来源于 Debian 12
+(bookworm) 官方安全仓库的发行版软件包 `chromium-headless-shell`
+`156.0.8078.159-1~deb12u1`（资源文件与运行时库来自对应发行版包，详见下方再分发声明
+与 `resources/vendor/chrome-headless-shell/README.md`）。文件版本记录在
+`resources/vendor/chrome-headless-shell/VERSION` 与
+`program/mindsports/browser.py` 的 `CHROME_HEADLESS_SHELL_VERSION`，已直接随项目提供，
+运行前不再下载，也不需要系统安装 Chromium/Chrome 或显示器：
 
 ```bash
-# 安装/校验内置内核到 resources/vendor/chrome-headless-shell/<platform>/
-python3 scripts/install_browser.py
-python3 scripts/install_browser.py --check   # 已安装则输出路径
-python3 scripts/install_browser.py --force   # 强制重新下载
+# 校验随项目分发的内核、许可证和元数据（不访问网络）
+python3 scripts/verify_browser.py --check
 ```
 
-- `run.sh` 首次启动会自动下载；`resources/vendor/` 已加入 `.gitignore`，
-  不随仓库提交。
-- 查找顺序：`MINDSPORTS_CHROMIUM` 显式路径 → 内置 `chrome-headless-shell`
-  → 系统 Chromium/Chrome。传入完整 Chromium 路径可切回有窗口模式（自动使用
-  `--app=<url>`；无头内核则使用位置参数 URL 并加 `--hide-scrollbars`、
-  `--no-sandbox` 等参数，避免 Ubuntu AppArmor 限制导致内核启动失败）。
+- `resources/vendor/chrome-headless-shell/` 随项目分发（不再在启动时下载）；其中
+  `linux64/` 同时包含内核所需资源文件和运行时共享库，由
+  `browser.launch_chromium()` 通过 `LD_LIBRARY_PATH` 加载。
+- 查找顺序：`MINDSPORTS_CHROMIUM` 显式路径 → 随项目分发的
+  `chromium-headless-shell` → 系统 Chromium/Chrome。传入完整 Chromium 路径可切回
+  有窗口模式（自动使用 `--app=<url>`；无头内核则使用位置参数 URL 并加
+  `--hide-scrollbars`、`--no-sandbox` 等参数，避免 Ubuntu AppArmor 限制导致内核启动失败）。
 - `chromium.json` 中的 `headless` 字段标识当前内核类型。
 - 无头内核启动后，`mindsports.frontend` 会创建 Tk 窗口（标题 `MindSportsStudio`）：
   通过 `Page.startScreencast` 获取画面、`Emulation.setDeviceMetricsOverride`
   同步窗口尺寸，并通过 `Input.dispatchMouseEvent` / `Input.dispatchKeyEvent` /
   `Input.insertText` 转发交互。设置 `MINDSPORTS_NO_FRONTEND_WINDOW=1` 可关闭窗口，
   仅保留 CDP 监控（测试/无图形环境）。
+
+### 第三方二进制与再分发声明
+
+- **Chromium 内核**：`resources/vendor/chrome-headless-shell/linux64/chromium-headless-shell`
+  以及 `headless_*.pak` 原样取自 Debian 12 (bookworm) 官方安全仓库软件包
+  `chromium-headless-shell`，版本 `156.0.8078.159-1~deb12u1`（`amd64`）；
+  `icudtl.dat`、`v8_context_snapshot.bin`、`snapshot_blob.bin`、`resources.pak`、
+  `locales/en-US.pak` 等资源取自同版本 `chromium-common` 包。许可证组合为
+  **BSD-3-Clause**（The Chromium Authors）及 Debian copyright 文件列出的第三方许可证
+  （含 ungoogled 补丁与随包库许可证）；该版本是发行版独立构建的 Chromium，不受 Google
+  Chrome 服务条款额外约束。
+- **随附运行时共享库**：`libdav1d.so.6*` 来自 Debian `libdav1d6`
+  `1.0.0-2+deb12u1`（BSD-2-Clause 等）；`libjpeg.so.62*` 来自 Debian
+  `libjpeg62-turbo` `2.1.5-4`（IJG/BSD 风格 `BSD-BY-LC-NE` 等）；`libopenh264.so.7*`
+  来自 Ubuntu 24.04 `libopenh264-7` `2.4.1+dfsg-1`（BSD-2-Clause 等）；
+  `libharfbuzz-subset.so.0*` 来自 Ubuntu 24.04 `libharfbuzz-subset0`
+  `8.3.0-2ubuntu0.1`（MIT 等）；`libminizip.so.1*` 来自 Ubuntu 24.04
+  `libminizip1t64` `1:1.3.dfsg-3.1ubuntu2.3`（Zlib 等）。
+- 各软件包原始版权/许可证文本保存在
+  `resources/vendor/chrome-headless-shell/licenses/*.copyright`；完整来源 URL、版本表、
+  许可证组合和包校验和见 `resources/vendor/chrome-headless-shell/README.md`。
 
 运行时文件（`backend.json` / `chromium.json` / `boot.json` / `daemon.lock` / `*.log`）
 默认位于 `<分发根>/data/runtime/`（分发目录不可写时回退到系统用户数据目录），可用
@@ -199,7 +223,7 @@ Stockfish 实时分析位于 `program/mindsports/backend/chess/analysis.py`；�
 # 构建渲染层到 resources/renderer/（需要 Node.js / npm）
 ./scripts/build_renderer.sh
 
-# 启动完整应用（资源或内置浏览器缺失时会自动准备）
+# 启动完整应用（随项目分发的 Chromium 内核已就绪；渲染层缺失时会自动构建）
 ./run.sh
 
 # 测试（无需显示器；测试启动代码会自动把 program/ 加入 sys.path 与 PYTHONPATH）

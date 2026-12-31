@@ -147,9 +147,9 @@ def run_boot(args: argparse.Namespace) -> int:
             chromium = browser.find_chromium()
             if not chromium:
                 raise RuntimeError(
-                    "Chromium not found; run `python3 scripts/install_browser.py` "
-                    "to install the bundled headless kernel, install Chromium/Chrome, "
-                    "or set MINDSPORTS_CHROMIUM"
+                    "Chromium not found; restore the bundled kernel under "
+                    "resources/vendor/chrome-headless-shell (see its README), "
+                    "install Chromium/Chrome, or set MINDSPORTS_CHROMIUM"
                 )
             cdp_port = allocate_port()
             profile_dir = runtime_dir / "chromium-profile"

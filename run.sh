@@ -26,9 +26,4 @@ if [ ! -f resources/renderer/index.html ]; then
   fi
 fi
 
-if [ -z "${MINDSPORTS_CHROMIUM:-}" ] && ! "$PYTHON_BIN" scripts/install_browser.py --check >/dev/null 2>&1; then
-  echo "Installing bundled headless Chromium..."
-  "$PYTHON_BIN" scripts/install_browser.py
-fi
-
 exec "$PYTHON_BIN" -m mindsports "$@"

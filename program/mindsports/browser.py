@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -16,53 +17,57 @@ from .net import cdp_targets, find_page_target
 from .paths import bundled_browser_root
 
 
-# Pinned Chrome for Testing headless shell version (see scripts/install_browser.py).
-CHROME_HEADLESS_SHELL_VERSION = "159.0.8154.112"
+# Debian 12 (bookworm) chromium-headless-shell package build shipped in
+# resources/vendor/chrome-headless-shell/linux64 (see its README/licenses).
+CHROME_HEADLESS_SHELL_VERSION = "156.0.8078.159-1~deb12u1"
 
-# (sys.platform, machine) -> (Chrome-for-Testing platform key, extracted dir name)
-_PLATFORM_MAP: dict[tuple[str, str], tuple[str, str]] = {
-    ("linux", "x86_64"): ("linux64", "chrome-headless-shell-linux64"),
-    ("linux", "amd64"): ("linux64", "chrome-headless-shell-linux64"),
-    ("linux", "aarch64"): ("linux-arm64", "chrome-headless-shell-linux-arm64"),
-    ("linux", "arm64"): ("linux-arm64", "chrome-headless-shell-linux-arm64"),
-    ("darwin", "x86_64"): ("mac-x64", "chrome-headless-shell-mac-x64"),
-    ("darwin", "arm64"): ("mac-arm64", "chrome-headless-shell-mac-arm64"),
-    ("win32", "amd64"): ("win64", "chrome-headless-shell-win64"),
-    ("win32", "x86"): ("win32", "chrome-headless-shell-win32"),
-    ("win32", "arm64"): ("win64", "chrome-headless-shell-win64"),
+# The distro build is currently vendored for Linux x86_64 only. Other hosts
+# fall back to an installed system Chromium/Chrome via find_chromium().
+_LINUX_PLATFORMS = {
+    "x86_64": "linux64",
+    "amd64": "linux64",
 }
 
 
-def platform_info() -> tuple[str, str] | None:
-    """Return (CfT platform key, zip root folder name) for this host."""
-    machine = platform.machine().lower()
-    return _PLATFORM_MAP.get((sys.platform, machine))
+def bundled_platform_key() -> str | None:
+    """Return the vendor platform directory for this host, if one is bundled."""
+    if sys.platform.startswith("linux"):
+        return _LINUX_PLATFORMS.get(platform.machine().lower())
+    return None
+
+
+def browser_binary_names() -> tuple[str, ...]:
+    if sys.platform == "win32":
+        return ("chrome-headless-shell.exe",)
+    return ("chromium-headless-shell", "chrome-headless-shell")
 
 
 def browser_binary_name() -> str:
-    return "chrome-headless-shell.exe" if sys.platform == "win32" else "chrome-headless-shell"
+    return browser_binary_names()[0]
 
 
 def bundled_browser_path(root: Path | None = None) -> Path | None:
     """Path to the project-bundled headless Chromium shell, if installed."""
-    info = platform_info()
-    if info is None:
+    platform_key = bundled_platform_key()
+    if platform_key is None:
         return None
-    platform_key, _ = info
     if root is None:
         base = bundled_browser_root() / platform_key
     else:
         base = Path(root) / "resources" / "vendor" / "chrome-headless-shell" / platform_key
-    binary = base / browser_binary_name()
-    if not binary.is_file():
-        return None
-    if sys.platform != "win32" and not os.access(binary, os.X_OK):
-        return None
-    return binary
+    for name in browser_binary_names():
+        binary = base / name
+        if not binary.is_file():
+            continue
+        if sys.platform != "win32" and not os.access(binary, os.X_OK):
+            continue
+        return binary
+    return None
 
 
 def is_headless_shell(path: str | Path) -> bool:
-    return "chrome-headless-shell" in Path(path).name.lower()
+    name = Path(path).name.lower()
+    return "chrome-headless-shell" in name or "chromium-headless-shell" in name
 
 
 def find_chromium() -> str | None:
@@ -157,10 +162,24 @@ def build_chromium_args(
     return args
 
 
-def launch_chromium(chromium: str, args: list[str], log_path: Path) -> subprocess.Popen[bytes]:
-    environment = os.environ.copy()
+def chromium_environment(
+    chromium: str | Path, base: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """Environment for launching Chromium, including bundled runtime libraries."""
+    environment = dict(os.environ if base is None else base)
     # Chromium helpers inherit this; keeps the profile/state inside runtime dir.
     environment.setdefault("MINDSPORTS_CHROMIUM_ACTIVE", "1")
+    if sys.platform != "win32":
+        binary_dir = str(Path(chromium).expanduser().resolve().parent)
+        parts = [part for part in environment.get("LD_LIBRARY_PATH", "").split(os.pathsep) if part]
+        if binary_dir not in parts:
+            parts.insert(0, binary_dir)
+        environment["LD_LIBRARY_PATH"] = os.pathsep.join(parts)
+    return environment
+
+
+def launch_chromium(chromium: str, args: list[str], log_path: Path) -> subprocess.Popen[bytes]:
+    environment = chromium_environment(chromium)
     with open(log_path, "ab") as log:
         return subprocess.Popen(
             [chromium, *args],
