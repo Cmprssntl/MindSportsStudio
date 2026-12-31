@@ -211,10 +211,16 @@ def verify_package_files(package_dir: Path, manifest: dict[str, Any]) -> None:
         if expected is None:
             raise OtaError(f"invalid sha256 for {rel!r}")
         rel_text = str(rel)
+        rel_path = Path(rel_text)
+        if rel_path.is_absolute() or any(part == ".." for part in rel_path.parts):
+            raise OtaError(f"unsafe manifest file path: {rel_text!r}")
         candidate: Path | None = None
-        for option in (package_dir / rel_text, package_dir / "firmware" / rel_text):
+        for option in (
+            Path("firmware") / rel_path,
+            rel_path,
+        ):
             try:
-                resolved = safe_join(package_dir, option.relative_to(package_dir))
+                resolved = safe_join(package_dir, option)
             except (ValueError, OtaError):
                 continue
             if resolved.is_file():

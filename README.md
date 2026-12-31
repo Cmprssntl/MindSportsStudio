@@ -31,73 +31,97 @@ chromium内核（加载HTML，解释tpyescrip生成画面）
 
 ## 分发目录结构（规范）
 
-项目按源码分发（只有守护进程可打包为可执行文件），分发根目录固定为以下结构，
-所有路径统一由 `program/mindsports/paths.py` 解析，可用 `MINDSPORTS_ROOT` 整体移动：
+所有路径统一由 `firmware/code/mindsports/paths.py`（`paths.py`）解析，可用
+`MINDSPORTS_ROOT` 整体移动：
 
 ```
 MindSportsStudio/
-├── program/                  # 程序文件（源码）
-│   ├── mindsports/           # Python 源码：daemon / boot / backend / frontend
-│   └── renderer/             # TypeScript 渲染层源码（Vite、public/pieces）
-├── resources/                # 只读资源
-│   ├── renderer/             # 渲染层构建产物（index.html、assets、pieces）
-│   ├── chess/                # 棋类静态资源（图标等）
-│   └── vendor/               # 内置第三方二进制与许可证
-│       ├── chrome-headless-shell/<platform>/  # 随项目分发的发行版内核 + licenses/
-│       └── stockfish/
-├── lang/                     # 翻译 JSON（用户可直接查看/修改调试）
+├── bin/                      # 守护进程入口可执行文件 + 状态文件（daemon.lock、firmware.hash、
+│                             # modified、pending.json、partition.json、version.json、installer.lock）
+├── lib/                      # 随项目分发的外部包
+│   ├── chrome-headless-shell/  # Linux x86_64 无头 Chromium + 运行时库 + licenses/
+│   ├── stockfish/            # 本地提供的 Stockfish 19（gitignore）
+│   └── python/               # 可选随附 Python 运行时/依赖（含 python-chess）
+├── firmware/                 # 单份固件载荷（仓库中）；运行时生成 firmware/A、firmware/B 两个槽
+│   ├── code/                 # boot.py、main.py、tk.py 与 mindsports Python 包
+│   └── resources/            # 构建产物 renderer/（index.html、assets、pieces）、chess/ 图标等
 ├── data/                     # 可写用户数据（便携默认）
-│   ├── runtime/              # daemon.lock、*.json 状态、日志、chromium-profile
+│   ├── lang/                 # 可编辑翻译 JSON（zh-Hans.json 等）
 │   ├── engines/              # 用户下载/自定义引擎
 │   ├── chess_profiles.json   # 生涯等级分/历史（运行后生成）
 │   ├── chess_active_game.json # 未结束的生涯对局存档（运行后生成）
-│   └── settings.json         # 应用设置（界面缩放、着子动画时长等，运行后生成）
-├── bin/                      # 打包后的守护进程可执行文件（如 MindSportsStudioDaemon）
-├── scripts/                  # 构建/安装脚本
+│   └── settings.json         # 应用设置（界面缩放、动画时长、自动检查更新等）
+├── tmp/                      # 临时目录
+│   ├── runtime/              # 日志、backend.json、chromium.json、boot.json、daemon.json、
+│   │                         # chromium-profile/、update-status.json、data.freeze、control/
+│   └── ota/<txn>/            # OTA 下载、解压、事务备份与测试临时数据
+├── renderer/                 # 渲染层 TypeScript + Vite 源码（开发用）
+├── scripts/                  # 构建/校验脚本
 ├── tests/                    # 测试
 ├── run.sh                    # 启动入口
 ├── pyproject.toml
-├── README.md
-└── AGENTS.md
+├── README.md / LICENSE / AGENTS.md   # 自述与许可证文件放在发行根目录
 ```
 
-- **程序**只放 `program/`（源码）；**资源**只放 `resources/`（只读，构建/下载生成）；
-  **数据**只放 `data/`（可写，可随时删除重置）；**翻译**只放 `lang/`。
-- `data/` 默认是分发包内的便携目录；若分发目录不可写则回退到系统用户目录
-  （Linux `~/.local/share/MindSportsStudio` / `~/.local/state/MindSportsStudio`）。
-  `MINDSPORTS_DATA_DIR` / `MINDSPORTS_RUNTIME_DIR` 可显式覆盖。
-- 守护进程源码仍在 `program/mindsports/daemon.py`；打包为可执行文件后放到
-  `bin/MindSportsStudioDaemon`（Windows 为 `.exe`），`run.sh` 会优先执行它，
-  否则回退到 `python3 -m mindsports`。守护进程通过 `MINDSPORTS_PYTHON`（或系统
-  `python3`）拉起源码解释器，并自动设置 `MINDSPORTS_ROOT` 与 `PYTHONPATH=program`。
-- 翻译文件位于 `lang/<BCP47>.json`，后端通过 `GET /lang/<文件名>` 暴露，方便在
-  Chromium DevTools 中直接调试修改效果；详见 `lang/README.md`。
+- `data/` 默认是分发包内的便携目录；若分发目录不可写则回退到系统用户目录。
+  `MINDSPORTS_DATA_DIR` / `MINDSPORTS_TMP_DIR` / `MINDSPORTS_STATE_DIR` 等可覆盖。
+- 守护进程入口优先使用 `bin/MindSportsStudioDaemon`（Windows 为 `.exe`），否则
+  `run.sh` 回退到 `python3 -m mindsports`；`PYTHONPATH` 指向 `firmware/code`。
+- 仓库只提交单份 `firmware/code` + `firmware/resources`；首次启动/打包时复制生成
+  `firmware/A` 与 `firmware/B` 两个运行时固件槽（不入库）。
+- 翻译文件位于 `data/lang/<BCP47>.json`，后端通过 `GET /lang/<文件名>` 暴露；详见
+  `data/lang/README.md`。
 
 ## 当前架构框架（已实现）
 
-当前仓库已完成可运行的多进程架构骨架，并内置了 `demo` 框架演示与完整的
-`chess`（国际象棋）游戏插件；`bridge` 作为规划条目出现在目录中，待后续迁入。
+项目已实现 A/B 固件分区、OTA 安装/校验/回滚与紧急同版本修复，并内置 `demo` 与完整的
+`chess`（国际象棋）插件；`bridge` 为规划条目，待后续迁入。
 
 ### 进程与模块
 
 | 进程 / 层 | 入口 | 职责 |
 | --- | --- | --- |
-| 守护进程 | `python3 -m mindsports.daemon` | 单例锁（`flock` + PID 元数据 `daemon.lock`）、拉起并监督 boot、异常时终止整个进程组并弹窗、最后退出并写入锁状态 |
-| boot 解释器 | `python3 -m mindsports.boot` | 依次拉起后端、Chromium 内核（默认使用内置无头内核）、Python 前端；通过 stdout JSON 事件向守护进程汇报；任一子进程异常退出时清理全部子进程 |
-| 逻辑层 | `python3 -m mindsports.backend` | 纯标准库 HTTP 服务（127.0.0.1 随机端口）：`/api/health`、`/api/catalog`、`/api/games/<id>/sessions`、`/api/sessions/<id>/actions`、`/api/events`（SSE），并托管 `resources/renderer` 静态文件与 `lang/` 翻译目录 |
-| 渲染层 | `program/renderer/`（TypeScript + Vite，无框架），构建产物在 `resources/renderer/` | 在 Chromium 中渲染国际象棋棋盘与交互界面，通过 HTTP + SSE 与逻辑层通信 |
-| 用户层 | `python3 -m mindsports.frontend` | 通过 Chromium DevTools（CDP）连接渲染页并握手就绪；无头内核模式下打开 Tk 窗口显示实时 screencast（PNG 帧），转发鼠标/键盘输入到 Chromium；完整浏览器模式仅做生命周期监控 |
+| 守护进程 | `bin` 入口 / `mindsports.daemon` | 单例锁（`bin/daemon.lock`）；状态初始化（`bin/*.json`）；校验当前/待生效固件槽 hash 与测试；拉起并直接监督三层 PID；处理修改警告、紧急修复；提供 loopback HTTP 控制接口（`tmp/runtime/daemon.json`）与文件队列回退 |
+| boot 解释器 | 活动槽 `code/boot.py` | 拉起逻辑层（`code/main.py`）、渲染层（Chromium）、用户层（`code/tk.py`），等待就绪并通过 stdout JSON 上报三个 PID 后退出 |
+| 逻辑层 | `code/main.py` | 纯标准库 HTTP 服务（127.0.0.1 随机端口）：REST、SSE `/api/events`、设置、更新转发接口、静态托管 `firmware/<slot>/firmware/resources/renderer` 与 `data/lang` |
+| 渲染层 | `renderer/`（TypeScript + Vite），构建产物在 `firmware/resources/renderer/` | 在无头 Chromium 中渲染界面，HTTP/SSE 连接逻辑层 |
+| 用户层 | `code/tk.py` | 通过 CDP 连接渲染页并握手就绪；无头内核下打开 Tk 窗口显示 screencast 并转发鼠标/键盘输入 |
 
-启动链：`daemon` → `boot` → `backend`（写入 `backend.json`）→ Chromium（`--remote-debugging-port=<port>`，写入 `chromium.json`）→ `frontend` 连接 CDP → `boot` 上报 `ready`。
+启动链：`daemon` → 校验槽状态 → `code/boot.py` → `backend` / `chromium` / `frontend` →
+`boot` 上报 `ready` 与 PID 后退出 → `daemon` 监督三层并在退出时最后写锁。
+
+### OTA / A/B 固件分区
+
+- 固件槽：`firmware/A`、`firmware/B`，首次运行由仓库载荷初始化；`bin/partition.json`
+  记录活动槽，`bin/firmware.hash` 记录当前分区树 hash，`bin/modified` 记录用户已确认的
+  修改，`bin/pending.json` 记录待下次启动校验的更新，`bin/version.json` 缓存当前版本与
+  GitHub 正式发行版列表。
+- 版本格式：大版本 `v1.0`、`v1.1`…（全量包）；小版本 `v1.0+0.1`（隶属 `v1.0` 的增量包）。
+  同大版本未修改只下增量链；分区已修改或跨大版本时下载所需大版本全量包 + 增量链，
+  按版本升序在同一事务中合并。
+- OTA 包：ZIP，包含 `manifest.json`、`firmware/`、`triggers/`、`tests/`。说明文件记录
+  版本、类型、目标 hash、文件级 SHA-256、有序 operations（`merge`/`delete`/`move`/
+  `overwrite`）、带条件触发器、每包独立 `restore` 脚本与测试列表；解压与路径操作拒绝
+  路径穿越和越界符号链接。
+- 安装：守护进程检查更新 → 下载到 `tmp/ota/<txn>/` → 以 `--install-ota` 启动独立安装器
+  守护进程（`bin/installer.lock`）写入非活动槽并执行触发器 → 写 pending → 提示重启。
+  安装前写入 `tmp/runtime/data.freeze`，安装期间及重启前后端拒绝普通用户数据写入。
+- 启用/回滚：下次启动校验新槽 hash 并运行最终目标包测试（隔离临时数据目录）→ 通过后
+  启动新槽；三层就绪后才克隆到旧槽、更新版本/hash、清除 modified/pending 并清理事务
+  目录。校验/测试/首次启动失败则克隆旧槽回新槽、按包逆序执行 restore 脚本、清除 pending
+  并从旧槽启动报告失败。找不到/无法加载 `boot.py` 等首次就绪前故障会提示按当前版本
+  全量+增量链紧急修复。
+- 更新界面：通用设置提供“检查更新/安装更新”和 `auto_check_update` 开关（默认关闭，
+  开启后每次启动自动检查一次，有更新时提示）；手动检查始终反馈结果。
 
 ### 内置无头 Chromium 内核
 
 默认内核是随项目分发的 Linux x86_64 `chromium-headless-shell`，来源于 Debian 12
 (bookworm) 官方安全仓库的发行版软件包 `chromium-headless-shell`
 `156.0.8078.159-1~deb12u1`（资源文件与运行时库来自对应发行版包，详见下方再分发声明
-与 `resources/vendor/chrome-headless-shell/README.md`）。文件版本记录在
-`resources/vendor/chrome-headless-shell/VERSION` 与
-`program/mindsports/browser.py` 的 `CHROME_HEADLESS_SHELL_VERSION`，已直接随项目提供，
+与 `lib/chrome-headless-shell/README.md`）。文件版本记录在
+`lib/chrome-headless-shell/VERSION` 与
+`firmware/code/mindsports/browser.py` 的 `CHROME_HEADLESS_SHELL_VERSION`，已直接随项目提供，
 运行前不再下载，也不需要系统安装 Chromium/Chrome 或显示器：
 
 ```bash
@@ -105,7 +129,7 @@ MindSportsStudio/
 python3 scripts/verify_browser.py --check
 ```
 
-- `resources/vendor/chrome-headless-shell/` 随项目分发（不再在启动时下载）；其中
+- `lib/chrome-headless-shell/` 随项目分发（不再在启动时下载）；其中
   `linux64/` 同时包含内核所需资源文件和运行时共享库，由
   `browser.launch_chromium()` 通过 `LD_LIBRARY_PATH` 加载。
 - 查找顺序：`MINDSPORTS_CHROMIUM` 显式路径 → 随项目分发的
@@ -121,7 +145,7 @@ python3 scripts/verify_browser.py --check
 
 ### 第三方二进制与再分发声明
 
-- **Chromium 内核**：`resources/vendor/chrome-headless-shell/linux64/chromium-headless-shell`
+- **Chromium 内核**：`lib/chrome-headless-shell/linux64/chromium-headless-shell`
   以及 `headless_*.pak` 原样取自 Debian 12 (bookworm) 官方安全仓库软件包
   `chromium-headless-shell`，版本 `156.0.8078.159-1~deb12u1`（`amd64`）；
   `icudtl.dat`、`v8_context_snapshot.bin`、`snapshot_blob.bin`、`resources.pak`、
@@ -137,16 +161,16 @@ python3 scripts/verify_browser.py --check
   `8.3.0-2ubuntu0.1`（MIT 等）；`libminizip.so.1*` 来自 Ubuntu 24.04
   `libminizip1t64` `1:1.3.dfsg-3.1ubuntu2.3`（Zlib 等）。
 - 各软件包原始版权/许可证文本保存在
-  `resources/vendor/chrome-headless-shell/licenses/*.copyright`；完整来源 URL、版本表、
-  许可证组合和包校验和见 `resources/vendor/chrome-headless-shell/README.md`。
+  `lib/chrome-headless-shell/licenses/*.copyright`；完整来源 URL、版本表、
+  许可证组合和包校验和见 `lib/chrome-headless-shell/README.md`。
 
-运行时文件（`backend.json` / `chromium.json` / `boot.json` / `daemon.lock` / `*.log`）
-默认位于 `<分发根>/data/runtime/`（分发目录不可写时回退到系统用户数据目录），可用
-`MINDSPORTS_RUNTIME_DIR` 覆盖。
+运行时文件（`backend.json` / `chromium.json` / `boot.json` / `daemon.json` / `*.log` /
+`chromium-profile/` 等）默认位于 `<分发根>/tmp/runtime/`，可用 `MINDSPORTS_RUNTIME_DIR`
+覆盖；持久状态文件在 `<分发根>/bin/`。
 
 ### 国际象棋插件（双模式 + Stockfish 19）
 
-逻辑层插件位于 `program/mindsports/backend/chess/`，不依赖 Qt 或渲染层：
+逻辑层插件位于 `firmware/code/mindsports/backend/chess/`，不依赖 Qt 或渲染层：
 
 - **生涯模式 (`career`)**：玩家与引擎对弈并统计等级分/胜负/连胜/历史记录（持久化在数据目录
   `chess_profiles.json`，默认 `<分发根>/data/`，不可写时回退到 `~/.local/share/MindSportsStudio/`，
@@ -186,7 +210,7 @@ python3 scripts/verify_browser.py --check
   在国际象棋“设置”中可点击“对战校准并保存”：让候选引擎与已知棋力的 Stockfish
   （按当前估计值设置不同 UCI_Elo 基准，弱引擎则使用内置 Random/Greedy/Minimax 基准）
   进行多盘交替执子、不同开局的快棋，根据战绩用 Elo 最大似然估计计算并保存参考等级分。
-  - 项目内置二进制位于 `resources/vendor/stockfish/stockfish`（随资源准备，
+  - 项目内置二进制位于 `lib/stockfish/stockfish`（随资源准备，
     已 `.gitignore`），查找顺序：该路径 → 用户数据目录 `data/engines/stockfish`
     → `PATH`；
     `MINDSPORTS_STOCKFISH` 也可显式指定。未找到时可在界面点击下载或调用
@@ -205,42 +229,47 @@ python3 scripts/verify_browser.py --check
   `resign`、`offer_draw`（请和：对手引擎评估不占优时接受为协议和棋）、`rematch`、`hint`、
   `analyse`、`pgn`、`clock_tick`、`set_strength` 等。`POST /api/app/exit` 请求正常退出应用。
 
-渲染层源码位于 `program/renderer/src/`：`main.ts`、`app.ts`（启动页/选择页/设置页/模式
+渲染层源码位于 `renderer/src/`：`main.ts`、`app.ts`（启动页/选择页/设置页/模式
 配置页）、`api.ts`、`types.ts`、`format.ts`、`chess/gameView.ts`（棋局页与可折叠侧栏）、
-`chess/board.ts`；构建输出到 `resources/renderer/`。棋盘使用
-SVG 棋子（源码 `program/renderer/public/pieces/`，构建后复制到
-`resources/renderer/pieces/`）和
+`chess/board.ts`；构建输出到 `firmware/resources/renderer/`。棋盘使用
+SVG 棋子（源码 `renderer/public/pieces/`，构建后复制到
+`firmware/resources/renderer/pieces/`）和
 `#f0d9b5`/`#b58863` 棋盘配色，支持着法滑行动画（含王车易位与升变，吃子时被吃棋子延迟淡出，
   连续着法依次播放）、合法着法提示、
 将军/将死/和棋标记、提示与回放箭头、回放吃子标记、着法质量角标及引擎实时评估条。
-着法质量阈值与 ChessDual 一致（`program/mindsports/backend/chess/annotate.py`），后台
-Stockfish 实时分析位于 `program/mindsports/backend/chess/analysis.py`；可用
+着法质量阈值与 ChessDual 一致（`firmware/code/mindsports/backend/chess/annotate.py`），后台
+Stockfish 实时分析位于 `firmware/code/mindsports/backend/chess/analysis.py`；可用
 `MINDSPORTS_DISABLE_ANALYSIS=1` 关闭后台分析。
 
 ### 常用命令
 
 ```bash
-# 构建渲染层到 resources/renderer/（需要 Node.js / npm）
+# 构建渲染层到 firmware/resources/renderer/（需要 Node.js / npm）
 ./scripts/build_renderer.sh
 
 # 启动完整应用（随项目分发的 Chromium 内核已就绪；渲染层缺失时会自动构建）
 ./run.sh
 
-# 测试（无需显示器；测试启动代码会自动把 program/ 加入 sys.path 与 PYTHONPATH）
+# 测试（无需显示器；测试启动代码会自动把 firmware/code 加入 sys.path 与 PYTHONPATH）
 python3 -m unittest discover -s tests -v
 
 # 直接调试单个进程
-PYTHONPATH=program python3 -m mindsports.backend --runtime-dir data/runtime
+PYTHONPATH=firmware/code python3 -m mindsports.backend --runtime-dir /tmp/mss
 ```
 
-可用子命令：`PYTHONPATH=program python3 -m mindsports [daemon|boot|backend|frontend] [参数]`
-（`./run.sh` 会自动设置 `MINDSPORTS_ROOT` 与 `PYTHONPATH`）。
+可用子命令：`PYTHONPATH=firmware/code python3 -m mindsports [daemon|boot|backend|frontend] [参数]`
+（`./run.sh` 会自动设置 `MINDSPORTS_ROOT` 与 `PYTHONPATH`）。OTA 安装器模式：
+`PYTHONPATH=firmware/code python3 -m mindsports daemon --install-ota <txn_dir>`。
 
 ### 环境变量
 
 - `MINDSPORTS_ROOT`：分发根目录（默认由源码位置自动推断，`run.sh` 会导出）
 - `MINDSPORTS_DATA_DIR`：可写数据目录（默认 `<root>/data`，不可写回退系统目录）
-- `MINDSPORTS_RUNTIME_DIR`：运行时目录（默认 `<data>/runtime`，含锁/JSON 状态/日志/Chromium profile）
+- `MINDSPORTS_RUNTIME_DIR`：运行时目录（默认 `<root>/tmp/runtime`，含进程 JSON/日志/Chromium profile）
+- `MINDSPORTS_TMP_DIR`：临时根目录（默认 `<root>/tmp`，OTA 事务在 `tmp/ota/`）
+- `MINDSPORTS_STATE_DIR`：持久状态目录（默认 `<root>/bin`，含锁、hash、pending、版本信息）
+- `MINDSPORTS_LANG_DIR`：翻译目录（默认 `<data>/lang`）
+- `MINDSPORTS_GITHUB_API_URL` / `MINDSPORTS_GITHUB_REPO`：GitHub 发行版 API 地址/仓库（测试可用本地服务）
 - `MINDSPORTS_PYTHON`：守护进程用于拉起源码解释器的 Python 路径（打包守护进程时使用）
 - `MINDSPORTS_CHROMIUM`：显式指定 Chromium/Chrome 可执行文件（跳过内置无头内核；测试中用伪造实现替代）
 - `MINDSPORTS_CHROMIUM_ARGS`：追加给 Chromium 的额外参数

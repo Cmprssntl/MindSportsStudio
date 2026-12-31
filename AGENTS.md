@@ -10,19 +10,18 @@ and a full `chess` plugin (career ranked/casual + sandbox, Stockfish 19 and
 custom UCI engines, move annotations + background analysis) exist. `bridge` is
 not migrated yet.
 
-Distributed as source (only the daemon may be packaged as a binary). Keep the
-distribution layout clean and resolve every path through
-`program/mindsports/paths.py`; never hard-code relative `renderer/dist`,
-`vendor`, `engines` or home-directory paths.
+Distributed with a single firmware payload plus A/B runtime slots (only the
+daemon may be packaged as a binary). Keep the distribution layout clean and
+resolve every path through `firmware/code/mindsports/paths.py`; never hard-code
+relative `renderer/dist`, `lib`, `engines` or home-directory paths.
 
-## 目标架构：A/B 固件分区 + OTA（设计稿，尚未实现）
+## 架构：A/B 固件分区 + OTA（已实现）
 
-> 整理自用户 2026-12-31 手稿与补充说明，并经多轮 grill 确认的目标架构。在迁移完成前，
-> 下文 “Distribution layout” 与 “Architecture invariants” 仍描述当前已实现代码。
+> 按用户 2026-12-31 手稿与多轮 grill 确认实现的新架构；迁移前旧结构说明已移除。
 
-### 目录结构（目标）
+### 目录结构（已实现）
 
-源码仓库直接采用新结构，只保存**一份固件载荷**；运行时/打包时复制生成 A/B 两个槽：
+源码仓库采用新结构，只保存**一份固件载荷**；运行时/打包时复制生成 A/B 两个槽：
 
 ```
 bin/        守护进程可执行文件（入口）与状态文件：
@@ -40,12 +39,13 @@ tests/      测试（开发用）
 scripts/    构建/打包脚本
 ```
 
-- 旧 `program/mindsports/` 的 Python 代码迁入 `firmware/code/`；Vite 构建产物
-  （`index.html`、`assets/*.js|css`、棋子 SVG）与棋类图标整体归 `firmware/resources/`。
-- `lang/` 迁入 `data/lang/`；`data/` 只保留用户数据与语言文件，运行期产物移到
-  `tmp/runtime/`。测试继续通过环境变量覆盖数据/临时目录。
+- 原 `program/mindsports/` 的 Python 代码已迁入 `firmware/code/`；渲染层源码位于
+  `renderer/`，Vite 构建产物（`index.html`、`assets/*.js|css`、棋子 SVG）与棋类图标
+  归 `firmware/resources/`。
+- 原 `lang/` 已迁入 `data/lang/`；`data/` 只保留用户数据与语言文件，运行期产物在
+  `tmp/runtime/`。测试通过环境变量覆盖数据/临时/状态目录。
 
-### 进程模型（目标）
+### 进程模型（已实现）
 
 - **守护进程**（`bin/` 中的入口可执行文件）负责：单例锁、固件分区校验与启动、
   更新检查/下载/OTA 安装/回滚、紧急修复；并直接监督逻辑层/渲染层/用户层三个进程，
@@ -61,7 +61,7 @@ scripts/    构建/打包脚本
 - 用户关闭时三层完成存档写入与正常/异常上报，守护进程通知其余进程退出后最后写
   单例锁并退出。
 
-### 启动流程（目标）
+### 启动流程（已实现）
 
 1. 用户启动入口可执行文件 → 守护进程启动。
 2. 检查单例锁：已锁定 → 报告并退出；未锁定 → 检查固件状态。
@@ -93,7 +93,7 @@ scripts/    构建/打包脚本
   分区；成功后清除 `modified`。
 - 优先级：先处理 pending 校验/回滚；回滚后的旧分区仍启动失败才进入当前版本紧急修复。
 
-### 控制通信（目标）
+### 控制通信（已实现）
 
 - 守护进程在正常模式下监听 loopback HTTP JSON 控制接口（`127.0.0.1`、端口 0），
   将地址与随机 token 写入 `tmp/runtime/daemon.json`；后端/前端通过既有 REST/SSE
@@ -103,7 +103,7 @@ scripts/    构建/打包脚本
 - 紧急修复/分区修改警告使用原生对话框；自动化测试沿用 `MINDSPORTS_NO_POPUP` 类
   开关禁用弹窗。
 
-### 状态文件（目标）
+### 状态文件（已实现）
 
 `bin/` 下拆分保存，全部原子写入（JSON，hash 用 `{"hash": "<sha256-hex>"}`）：
 - `bin/firmware.hash`：活动分区当前记录 hash；
@@ -115,7 +115,7 @@ scripts/    构建/打包脚本
   缓存 GitHub 正式发行版列表（版本/tag、类型、资产 URL 与 SHA-256 摘要等）；
 - `bin/daemon.lock`：主单例锁；安装器模式另用独立 `installer.lock`。
 
-### OTA 流程（目标）
+### OTA 流程（已实现）
 
 - **检查更新**：守护进程从 GitHub 获取正式 release 列表（不含 draft/prerelease），
   保存/缓存到版本信息文件，与当前版本比对。手动检查始终反馈结果/错误；通用设置
@@ -163,7 +163,7 @@ scripts/    构建/打包脚本
     摘要（无摘要时用发行版校验文件 SHA-256）校验，解压后按说明文件逐文件校验；
     暂不要求 GPG 签名。
 
-### OTA 包结构（目标）
+### OTA 包结构（已实现）
 
 - 压缩包为 ZIP，顶层包含 `manifest.json`（说明文件 JSON）、`firmware/`（镜像目标
   分区的文件载荷）、`triggers/`、`tests/`。
@@ -195,40 +195,14 @@ scripts/    构建/打包脚本
     按文件名排序执行，退出码 0 通过，默认单脚本 60s、总计 300s（说明文件可覆盖）。
   - 触发器按包顺序与包内顺序执行；安装失败、测试失败、首次启动失败时按包逆序执行
     相关包已声明/已执行还原脚本。
-- 分支流程：从 `feature/chessdual-integration` 当前 HEAD 新开分支实施；完成后本地
-  与 `main` 交换；远端推送待解决大文件（Chromium >100 MiB）与受保护分支问题后再做。
-
-## Distribution layout
-
-```
-program/    first-party source: mindsports/ (Python) + renderer/ (TS/Vite source)
-resources/  read-only runtime assets: renderer/ (built bundle), chess/, vendor/
-            (chrome-headless-shell/<platform>/, stockfish/)
-lang/       editable translation JSON (lang/<BCP47>.json, served at /lang/<file>)
-data/       writable portable data by default: runtime/ (lock/JSON/logs/profile),
-            engines/, chess_profiles.json, chess_active_game.json, settings.json;
-            .gitignored except .gitkeep
-bin/        packaged daemon executable (MindSportsStudioDaemon[.exe]); run.sh prefers it
-scripts/    build/install helpers
-tests/      test suite
-```
-
-- `MINDSPORTS_ROOT` overrides the distribution root; `run.sh` exports it plus
-  `PYTHONPATH=<root>/program` and runs `python3 -m mindsports`.
-- `MINDSPORTS_DATA_DIR` defaults to `<root>/data` if writable, else OS data dir.
-- `MINDSPORTS_RUNTIME_DIR` defaults to `<data>/runtime`.
-- `MINDSPORTS_PYTHON` is the interpreter used by a packaged daemon to launch
-  `mindsports.boot`; `paths.runtime_environment()` injects `MINDSPORTS_ROOT` and
-  `program/` into child `PYTHONPATH`.
-- Built renderer goes to `resources/renderer/` (`program/renderer/vite.config.ts`
-  `outDir: ../../resources/renderer`), never back into `program/`.
-- Lang files are user-debuggable and read-only to code; add new translations as
-  `lang/<BCP47>.json` with consistent key sets.
+- 分支流程：新架构在 `feature/ota-ab-firmware` 分支实施（基于
+  `feature/chessdual-integration` HEAD）；完成后本地与 `main` 交换；远端推送待解决
+  大文件（Chromium >100 MiB）与受保护分支问题后再做。
 
 ## Commands
 
 ```bash
-# Build renderer -> resources/renderer (node_modules lives in program/renderer)
+# Build renderer -> firmware/resources/renderer (node_modules lives in renderer/)
 ./scripts/build_renderer.sh
 
 # Verify project-vendored distro Chromium + license metadata (no network)
@@ -237,61 +211,66 @@ python3 scripts/verify_browser.py --check
 # Run full app (auto-builds renderer if missing; browser is already vendored)
 ./run.sh                           # = python3 -m mindsports with env set
 
-# Tests (self-bootstrap program/ into sys.path and PYTHONPATH)
+# Tests (self-bootstrap firmware/code into sys.path and PYTHONPATH)
 python3 -m unittest discover -s tests -v
 
 # Individual modes for debugging
-PYTHONPATH=program python3 -m mindsports.backend --runtime-dir /tmp/mss
-PYTHONPATH=program python3 -m mindsports.boot --runtime-dir /tmp/mss [--no-chromium]
-PYTHONPATH=program python3 -m mindsports.frontend --backend-url http://127.0.0.1:PORT
+PYTHONPATH=firmware/code python3 -m mindsports.backend --runtime-dir /tmp/mss
+PYTHONPATH=firmware/code python3 -m mindsports.boot --runtime-dir /tmp/mss [--no-chromium]
+PYTHONPATH=firmware/code python3 -m mindsports.frontend --backend-url http://127.0.0.1:PORT
 ```
 
 Python side is stdlib-only by design; do not add runtime deps without good reason.
 Renderer is TypeScript + Vite, vanilla TS (no React). `pyproject.toml` maps
-packages from `program/` (`package-dir = {"" = "program"}`).
+packages from `firmware/code` (`package-dir = {"" = "firmware/code"}`).
 
 ## Architecture invariants
 
-1. **Process chain:** `mindsports.daemon` (owns `daemon.lock` via `flock` + PID
-   metadata) spawns `mindsports.boot` in a new session. Boot spawns
-   `mindsports.backend` (port 0, writes `backend.json`), launches Chromium with
-   `--remote-debugging-port=<port>` and waits for `/json/list` page target,
-   then spawns `mindsports.frontend`, which attaches to that CDP target and
-   emits `ready`. Boot then emits `ready` on stdout.
-   - **Frontend display:** for the bundled headless shell, boot passes
-     `--show-window`; `mindsports/frontend/window.py` opens a Tk window and
-     renders CDP `Page.startScreencast` PNG frames (`tk.PhotoImage`), forwards
-     mouse/key events via CDP Input, syncs viewport on resize with
-     `Emulation.setDeviceMetricsOverride`, and auto-accepts `confirm()` dialogs.
-     `mindsports/cdp.py` is a stdlib masked WebSocket + CDP client. Full
-     Chromium mode keeps the monitor-only frontend. Tests / headless runs can set
-     `MINDSPORTS_NO_FRONTEND_WINDOW=1`.
+1. **Process chain:** `mindsports.daemon` (owns `bin/daemon.lock` via `flock` + PID
+   metadata; OTA installer mode uses independent `bin/installer.lock`) ensures A/B
+   slots/state exist in `bin/` and `firmware/A|B`, validates the active/pending slot
+   hash and tests, then launches the Python interpreter on the active slot's
+   `code/boot.py`. `boot.py` spawns the logic/render/user layers, waits for each to
+   become ready, emits a stdout JSON `ready` event with all PIDs and exits; the
+   daemon directly supervises the three layer PIDs (Linux subreaper to reap exit
+   codes) and handles shutdown/failure.
+   - **Logic layer:** `code/main.py` (`mindsports.backend.server`), port 0, writes
+     `tmp/runtime/backend.json`, serves REST/SSE and `firmware/<slot>/resources/renderer`.
+   - **Render layer:** bundled headless Chromium (`--remote-debugging-port=<port>`,
+     `tmp/runtime/chromium.json`).
+   - **User layer:** `code/tk.py` (`mindsports.frontend`), attaches to CDP and emits
+     `ready`; headless shell gets `--show-window` and `frontend/window.py` renders
+     `Page.startScreencast` PNG frames via Tk, forwards mouse/key events, syncs
+     viewport via `Emulation.setDeviceMetricsOverride`, auto-accepts dialogs.
+     `MINDSPORTS_NO_FRONTEND_WINDOW=1` disables the Tk window for tests.
    - **Bundled kernel default:** Linux x86_64 `chromium-headless-shell` from
-     Debian 12 (bookworm) `chromium-headless-shell 156.0.8078.159-1~deb12u1`,
-     shipped directly at `resources/vendor/chrome-headless-shell/linux64/` with
-     its `chromium-common` resources, bundled runtime shared libraries and
-     `licenses/` (no startup download). `browser.CHROME_HEADLESS_SHELL_VERSION`
-     and the vendor `VERSION` file record the package build; provenance/URLs/
-     checksums/license combinations live in the vendor `README.md` and project
-     `README.md`. Precedence: `MINDSPORTS_CHROMIUM` override → bundled → system
-     browsers. Headless shell takes the URL positionally (no `--app=`) and
-     passes `--no-sandbox` (Ubuntu AppArmor blocks user namespaces; code
-     -5/SIGTRAP in `chromium.log` means the sandbox failed); full Chromium uses
-     `--app=<url>`. `launch_chromium()` prepends the binary directory to
-     `LD_LIBRARY_PATH` so the bundled runtime libs resolve. `chromium.json`
-     records `headless`.
-2. **Daemon ↔ boot IPC is boot's stdout JSON lines** (`events.emit()`). Children
-   must never write to boot stdout (their stdout/stderr go to `*.log` files).
-   Boot/frontend handshake uses frontend stdout JSON too.
-3. **Shutdown rules:** Chromium/frontend exiting 0 is treated as user closing the
-   window → normal shutdown (exit 0). Any non-zero child exit → boot emits
-   `error`, kills all children, exits 1 → daemon kills the process group, shows
-   popup (`zenity`/`kdialog`/`notify-send`, disabled by `MINDSPORTS_NO_POPUP=1`),
-   writes lock `state: "error"`, exits 1. Daemon is always last to exit and
-   removes runtime JSON files.
+     Debian 12 (bookworm) `156.0.8078.159-1~deb12u1`, shipped at
+     `lib/chrome-headless-shell/linux64/` with `chromium-common` resources, bundled
+     runtime shared libraries and `licenses/` (no startup download).
+     `browser.CHROME_HEADLESS_SHELL_VERSION` and vendor `VERSION` record the build;
+     provenance/URLs/checksums/licenses live in the vendor `README.md` and project
+     `README.md`. Precedence: `MINDSPORTS_CHROMIUM` override -> bundled -> system
+     browsers. Headless shell takes URL positionally and `--no-sandbox`; full
+     Chromium uses `--app=<url>`. `launch_chromium()` prepends the binary directory to
+     `LD_LIBRARY_PATH`. `chromium.json` records `headless`.
+2. **Daemon/boot IPC & control API:** boot stdout JSON lines (`events.emit()`) carry
+   component_started/ready/error; children log to files and must never write boot
+   stdout. Daemon listens on loopback HTTP JSON (`127.0.0.1:0`, token in
+   `tmp/runtime/daemon.json`) with `status`, `update/check`, `update/install`,
+   `update/status`; `tmp/runtime/control/` file request/response queue is the
+   fallback. Backend forwards `/api/app/update`, `/api/app/update/check`,
+   `/api/app/update/install`, `/api/app/update/status` to it.
+3. **Shutdown/error rules:** Chromium/frontend exit 0 means user closed the window
+   -> normal shutdown (exit 0). Any non-zero layer exit or boot failure before ready
+   -> daemon terminates process group/layers, shows popup (`MINDSPORTS_NO_POPUP=1`
+   disables), writes lock `state: "error"`, exits 1. Daemon always exits last and
+   removes runtime JSON files (`backend.json`, `chromium.json`, `boot.json`,
+   `exit.request`, `daemon.json`). Boot failures before first ready trigger the
+   emergency same-version OTA repair prompt (`MINDSPORTS_PARTITION_CHOICE` /
+   `MINDSPORTS_REPAIR_PROMPT` knobs for tests).
 4. **Backend stays headless/pure logic.** Games implement `Game` / `GameSession`
-   in `program/mindsports/backend/games.py` and register in `registry.py`. The
-   chess plugin lives in `program/mindsports/backend/chess/` (`session.py` owns
+   in `firmware/code/mindsports/backend/games.py` and register in `registry.py`. The
+   chess plugin lives in `firmware/code/mindsports/backend/chess/` (`session.py` owns
    career/sandbox state and Elo stats; `engines.py` wraps UCI/Stockfish and
    measurement; `players.py` has built-ins; `annotate.py` classifies move
    quality with the ChessDual thresholds; `analysis.py` runs an optional
@@ -312,66 +291,111 @@ packages from `program/` (`package-dir = {"" = "program"}`).
    post-game analysis arrives.
    Unfinished career games are persisted to `<data>/chess_active_game.json` and
    restored by `ChessGame` on startup (`options.active_career` + resume UI);
-   sandbox games are never persisted. Backend also serves `resources/renderer`
+   sandbox games are never persisted. Backend serves `firmware/<slot>/resources/renderer`
    and the REST/SSE API; renderer and frontend must not own authoritative game
-   state. Renderer screens live in `program/renderer/src/app.ts` (title →
-   select with career above sandbox, collapsible/scrollable career data, no
-   switch-mode on select → setup/settings → game) and `chess/gameView.ts`
-   (focused board + collapsible sidebar; switch-mode + back-title live on the
-   game page). General settings (title page → 通用设置) hold UI scale (CSS zoom
-   plus `--ui-scale` for viewport-height compensation, default 110%). Chess
-   settings keep engine management + board annotation preference + move
-   animation duration (`animation_ms`, options 0/200/400/650/900, default 400).
-   Settings persist via `GET/POST /api/settings` to `<data>/settings.json`;
-   `localStorage` is only a fallback because the backend port changes per run.
-   Board animation defers snapshots arriving mid-animation (e.g. fast engine
-   replies), ignores stale responses that would roll back newer snapshots, and
-   animates queued moves sequentially; captures fade out at landing. Native
-   `<select>` is avoided because headless-shell/Tk cannot interact with its
-   popup; use the in-page `.cselect` dropdown. `POST /api/app/exit` writes
-   `runtime/exit.request` for normal shutdown.
-   The renderer board
-   (`program/renderer/src/chess/board.ts`) draws SVG pieces from
-   `program/renderer/public/pieces/` (copied to `resources/renderer/pieces/` on
-   build), animations, arrows, badges and promotion picker; replay is
-   display-only and never mutates session state.
+   state. Renderer source lives in `renderer/src/` (`app.ts`, `chess/gameView.ts`,
+   `chess/board.ts`, `types.ts`); screens: title -> select with career above sandbox,
+   collapsible/scrollable career data, no switch-mode on select -> setup/settings ->
+   game. General settings (title page -> 通用设置) hold UI scale (CSS zoom +
+   `--ui-scale`, default 110%), `auto_check_update` (default off) and manual
+   update check/install. Chess settings keep engine management + board annotation
+   preference + move animation duration (`animation_ms`, options 0/200/400/650/900,
+   default 400). Settings persist via `GET/POST /api/settings` to
+   `<data>/settings.json`; `localStorage` is fallback. Board animation defers
+   snapshots arriving mid-animation, ignores stale responses, animates queued moves
+   sequentially; captures fade out at landing. Native `<select>` is avoided
+   (headless-shell/Tk cannot interact); use in-page `.cselect`. `POST /api/app/exit`
+   writes `tmp/runtime/exit.request`. The renderer board
+   (`renderer/src/chess/board.ts`) draws SVG pieces from `renderer/public/pieces/`
+   (copied to `firmware/resources/renderer/pieces/` on build), animations,
+   arrows, badges and promotion picker; replay is display-only.
 5. **Renderer API:** `GET /api/health`, `GET /api/catalog`,
    `GET /api/games/<id>/options`, `POST /api/games/<id>/sessions`,
    `POST /api/games/<id>/profiles` (game-specific ops such as chess engine
    add/remove/measure/install), `GET /api/sessions/<id>`,
-   `POST /api/sessions/<id>/actions` (body `{"action": {...}}` or bare action),
-   `DELETE /api/sessions/<id>`, `GET /api/events` (SSE), plus static
-   `/lang/<file>` for editable translations. Keep JSON shapes in sync with
-   `program/renderer/src/types.ts` and `program/renderer/src/chess/`.
+   `POST /api/sessions/<id>/actions`, `DELETE /api/sessions/<id>`,
+   `GET /api/events` (SSE), `GET/POST /api/settings`,
+   `GET /api/app/update|/status`, `POST /api/app/update/check|install`,
+   `POST /api/app/exit`, plus static `/lang/<file>` for editable translations.
+   Keep JSON shapes in sync with `renderer/src/types.ts` and `renderer/src/chess/`.
+   While `tmp/runtime/data.freeze` exists (update installed/awaiting restart),
+   non-update backend write endpoints return HTTP 423.
 6. **Chess rules/details:** `chess` plugin depends on `python-chess` (optional
-   dependency `chess`; `require_chess()` probes `.venv`/sibling ChessDual venv).
-   Bundled Stockfish 19 lives at `resources/vendor/stockfish/stockfish`
-   (gitignored) and falls back to `<data>/engines/stockfish` then `PATH`; custom
-   engine paths never silently fall back to the bundled binary. Engine
-   results/moves are validated against `board.legal_moves`. Engine
-   calibration (`measure_engine` → `engines.calibrate_engine_rating`) plays
+   dependency `chess`; `require_chess()` probes `lib/python/site-packages`,
+   `.venv` and sibling ChessDual venv). Bundled Stockfish 19 lives at
+   `lib/stockfish/stockfish` (gitignored) and falls back to `<data>/engines/stockfish`
+   then `PATH`; custom engine paths never silently fall back to the bundled binary.
+   Engine results/moves are validated against `board.legal_moves`. Engine
+   calibration (`measure_engine` -> `engines.calibrate_engine_rating`) plays
    short alternating-colour games against known-strength anchors (Stockfish
    restricted through UCI_Elo 1320–3190, or built-in Random/Greedy/Minimax
    below that), adjudicates long games with a full-strength Stockfish eval,
    and fits the candidate Elo by maximum likelihood from the match scores.
-7. **Runtime/data dirs** are resolved only through `paths.py`:
-   `data/` (portable default, OS fallback when read-only) contains `runtime/`,
-   `engines/`, `chess_profiles.json`; `runtime/` holds `daemon.lock`,
-   `backend.json`, `chromium.json`, `boot.json`, logs, `chromium-profile/`.
-   Tests use temp dirs via `MINDSPORTS_RUNTIME_DIR` / `MINDSPORTS_DATA_DIR`.
+7. **Runtime/data/state dirs** are resolved only through
+   `firmware/code/mindsports/paths.py`: root `bin/` holds `daemon.lock`,
+   `installer.lock`, `firmware.hash`, `modified`, `pending.json`, `partition.json`,
+   `version.json`; root `tmp/runtime/` holds logs, `backend.json`, `chromium.json`,
+   `boot.json`, `daemon.json`, `chromium-profile/`, `update-status.json`,
+   `data.freeze`, `control/`; root `tmp/ota/<txn>/` holds OTA
+   downloads/extractions/backups/test-data. `data/` holds user data and `data/lang/`.
+   Env overrides: `MINDSPORTS_ROOT`, `MINDSPORTS_DATA_DIR`, `MINDSPORTS_RUNTIME_DIR`,
+   `MINDSPORTS_TMP_DIR`, `MINDSPORTS_STATE_DIR`, `MINDSPORTS_LANG_DIR`,
+   `MINDSPORTS_PYTHON`, `MINDSPORTS_GITHUB_API_URL` (tests).
 8. **Chromium discovery** is `MINDSPORTS_CHROMIUM` override then bundled
-   `resources/vendor/chrome-headless-shell` then system binaries
-   (`browser.find_chromium()`); extra flags via `MINDSPORTS_CHROMIUM_ARGS`.
-9. **Renderer/language resources:** `resources/` is read-only at runtime;
-   renderer is regenerated by `./scripts/build_renderer.sh`; the vendored
-   Chromium bundle is shipped/restored with its licenses (verified by
-   `scripts/verify_browser.py`). Never write user data or build output into
-   `program/` or `resources/`.
+   `lib/chrome-headless-shell` then system binaries (`browser.find_chromium()`);
+   extra flags via `MINDSPORTS_CHROMIUM_ARGS`.
+9. **OTA/A-B firmware:** versions `vA.B` (major/full package) and `vA.B+C.D`
+   (small/incremental package attached to `vA.B`). `ota/versioning.py` parses/sorts
+   and selects chains per rules (same major unmodified -> incrementals only; modified
+   same major -> current major full + increments; cross major -> target major full +
+   increments; emergency repair -> full + increments up to current). `ota/state.py`
+   computes deterministic SHA-256 tree hash excluding `__pycache__`/`*.pyc`/`*.tmp`,
+   clones/rebuilds slots, seeds fresh roots from `firmware/code|resources`.
+   `ota/updater.py` fetches stable GitHub releases, caches in `bin/version.json`,
+   downloads/verifies ZIPs, selects packages. `ota/package.py` validates manifests
+   (JSON: schema/version/kind/base_version/firmware_hash/files/operations/triggers/
+   restore/tests/timeouts), safely extracts ZIPs, applies ordered operations
+   (`merge`/`delete`/`move`/`overwrite`, path-traversal/symlink checks), runs
+   conditional triggers and restore scripts via bundled/lib Python with the agreed
+   env vars and backup dir `$MINDSPORTS_TXN_DIR/backup/<package-version>/`, runs final
+   package tests in isolated data dir, writes `pending.json`, rolls back and mirrors
+   slots. `ota/service.py` manages downloads/jobs/installer subprocess
+   (`daemon --install-ota <txn>`)/emergency repair; update install writes
+   `tmp/runtime/data.freeze`. Package selection expects each release to attach a
+   `.zip` asset and `sha256:` digest (or checksum asset).
+   - **Operations:** `merge` copies selected paths into partition (overwrite),
+     `delete` removes target path, `move` moves target path (falls back to package
+     source copy), `overwrite` copies one package file to target. Full package wipes
+     inactive slot and copies `firmware/` as root; incremental clones active slot
+     then applies operations. Zip entries and operations reject absolute paths, `..`,
+     and escaping symlinks.
+   - **Triggers/tests/restore:** manifest triggers are ordered with optional `when`
+     (`from`/`to`/version list/comparators, evaluated against original installed and
+     target versions); per-package `restore` is a special declared script; failures
+     run restore scripts in reverse package order. Tests run only from the final
+     target package, executed with new slot code/resources via `lib/` Python and an
+     isolated temporary data dir, exit code 0 pass, default 60s/test and 300s total.
+   - **State files (all JSON, atomic):** `bin/firmware.hash` `{hash}`,
+     `bin/modified` `{modified}`, `bin/pending.json`
+     `{txn_id, from_version, target_version, target_slot, target_hash, packages,
+     created_at, txn_dir}`, `bin/partition.json` `{active_slot}`, `bin/version.json`
+     `{current_version, releases, fetched_at}`. On pending validation/test/boot
+     failure: mirror old->target, run restores, clear pending, boot old and report;
+     after new slot's layers become ready: mirror target->old, update hash/version,
+     clear modified/pending, remove txn dir.
+10. **Renderer/language/license resources:** `firmware/` is read-only runtime
+    payload; `renderer/` holds dev TS/Vite source; build output goes to
+    `firmware/resources/renderer/`, never back into `renderer/`. The vendored
+    Chromium bundle lives in `lib/chrome-headless-shell/` and is verified with
+    `scripts/verify_browser.py`; README/LICENSE self-description/license files live
+    at distribution root (not inside firmware slots). `data/lang/<BCP47>.json` are
+    user-editable translations served at `/lang/<file>`; never write user data or
+    build output into firmware payload.
 
 ## Testing gotchas
 
 - Test files start with a path bootstrap that inserts `root` and
-  `root/program` into `sys.path` and exports `PYTHONPATH`; keep it when adding
+  `root/firmware/code` into `sys.path` and exports `PYTHONPATH`; keep it when adding
   test modules (subprocess tests rely on `PYTHONPATH` finding `mindsports`).
 - `tests/fakes/fake_chromium.py` imitates CDP `/json/list` for daemon integration
   tests; env knobs `FAKE_CHROMIUM_FAIL_AFTER` / `_FAIL_CODE` and
@@ -379,19 +403,23 @@ packages from `program/` (`package-dir = {"" = "program"}`).
 - Integration tests spawn real subprocesses (timeouts ~10s); keep cleanup in
   `finally`/tearDown and avoid shared fixed ports (backend uses port 0, CDP port
   allocated via `net.allocate_port()`).
-- `resources/renderer` is generated, gitignored, and required for real runs;
-  rebuild with `./scripts/build_renderer.sh` after editing
-  `program/renderer/`.
+- `firmware/resources/renderer` is generated, gitignored, and required for real runs;
+  rebuild with `./scripts/build_renderer.sh` after editing `renderer/`.
 - `tests/test_headless_kernel.py` launches the real bundled headless shell and
   asserts the CDP target title; `tests/test_cdp.py` verifies screencast + JS
   evaluation through `mindsports.cdp`. Both skip when
-  `resources/vendor/chrome-headless-shell` is not populated. Keep
+  `lib/chrome-headless-shell` is not populated. Keep
   `MINDSPORTS_NO_FRONTEND_WINDOW=1` in automated tests so Tk windows don't pop up
   (and tests work without `DISPLAY`).
-- `resources/vendor/chrome-headless-shell/` is shipped with the project
-  (distro Debian build + `licenses/` + `README.md`/`VERSION`); `stockfish` stays
-  locally provisioned/gitignored. Keep the browser's provenance, license files
-  and `CHROME_HEADLESS_SHELL_VERSION` in sync when updating the vendored build.
+- `lib/chrome-headless-shell/` is shipped with the project (distro Debian build +
+  `licenses/` + `README.md`/`VERSION`); `lib/stockfish` stays locally
+  provisioned/gitignored. Keep browser provenance, license files and
+  `CHROME_HEADLESS_SHELL_VERSION` in sync when updating the vendored build.
+- `tests/test_ota.py` covers version ordering/selection, package install/rollback,
+  restore ordering, hash exclusions, safe ZIP extraction, and the service installer
+  subprocess flow (with a local HTTP release server). Daemon integration tests use
+  temp `MINDSPORTS_STATE_DIR`/`MINDSPORTS_TMP_DIR`/`MINDSPORTS_RUNTIME_DIR` and seed
+  `firmware/A|B` from the repo payload.
 
 ## Reference projects (read-only)
 
@@ -406,4 +434,4 @@ packages from `program/` (`package-dir = {"" = "program"}`).
 - User-layer reference: `/media/cmprssntl/Data/自写软件/python/ChemViz3D`
   (PySide6 desktop shell + TS renderer + local HTTP bridge). Current framework
   uses external Chromium + CDP instead of QtWebEngine; keep frontend/CDP logic
-  isolated in `program/mindsports/frontend/` if a Qt shell is added later.
+  isolated in `firmware/code/mindsports/frontend/` if a Qt shell is added later.

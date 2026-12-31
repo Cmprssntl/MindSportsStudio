@@ -19,9 +19,12 @@ import hashlib
 import json
 import os
 import shutil
+import signal
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import zipfile
 from contextlib import contextmanager
@@ -276,6 +279,54 @@ def build_package(
             if path.is_file():
                 zf.write(path, path.relative_to(package_dir).as_posix())
     return archive
+
+
+def build_full_package_from_tree(base_dir: Path, version: str, source_slot: Path) -> Path:
+    staging = base_dir / f"full-{version}"
+    if staging.exists():
+        shutil.rmtree(staging)
+    package_dir = staging / "package"
+    shutil.copytree(
+        source_slot,
+        package_dir / "firmware",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.tmp"),
+    )
+    firmware_dir = package_dir / "firmware"
+    files_map = {
+        path.relative_to(firmware_dir).as_posix(): _sha256(path)
+        for path in sorted(p for p in firmware_dir.rglob("*") if p.is_file())
+    }
+    manifest = {
+        "schema": 1,
+        "version": version,
+        "kind": "full",
+        "base_version": None,
+        "firmware_hash": ota_state.compute_tree_hash(firmware_dir),
+        "files": files_map,
+        "operations": [],
+        "triggers": [],
+        "restore": None,
+        "tests": [],
+    }
+    (package_dir / "manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    archive = base_dir / f"MindSportsStudio-{version}.zip"
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+        for path in sorted(package_dir.rglob("*")):
+            if path.is_file():
+                zf.write(path, path.relative_to(package_dir).as_posix())
+    return archive
+
+
+def wait_for(predicate, timeout: float = 15.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = predicate()
+        if value:
+            return value
+        time.sleep(0.05)
+    raise AssertionError("condition not met before timeout")
 
 
 class OtaInstallTests(unittest.TestCase):
@@ -567,6 +618,85 @@ class OtaInstallTests(unittest.TestCase):
                     os.environ["MINDSPORTS_GITHUB_API_URL"] = old_api
                 server.shutdown()
                 server.server_close()
+
+    def test_daemon_activates_pending_update_on_startup(self) -> None:
+        with temp_distribution() as root:
+            shutil.copytree(
+                _ROOT / "firmware" / "code",
+                root / "firmware" / "code",
+                dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            )
+            shutil.copytree(
+                _ROOT / "firmware" / "resources",
+                root / "firmware" / "resources",
+                dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            )
+            ota_state.ensure_initialized()
+            ota_state.write_version_info(
+                {"current_version": "v1.0", "releases": [], "fetched_at": None}
+            )
+            ota_state.write_firmware_hash(ota_state.compute_tree_hash(ota_state.slot_dir("A")))
+            source_copy = root / "tmp" / "src-slot"
+            shutil.copytree(ota_state.slot_dir("A"), source_copy)
+            (source_copy / "resources" / "version-marker.txt").write_text(
+                "v1.1\n", encoding="utf-8"
+            )
+            archive = build_full_package_from_tree(root / "tmp" / "pkg", "v1.1", source_copy)
+            txn_dir = root / "tmp" / "ota" / "txn-daemon"
+            ota_package.install_packages(
+                txn_dir,
+                [{"version": "v1.1", "archive": str(archive)}],
+                from_version="v1.0",
+                target_version="v1.1",
+                active_slot_value="A",
+            )
+            runtime = root / "tmp" / "runtime"
+            env = os.environ.copy()
+            env.update(
+                {
+                    "MINDSPORTS_ROOT": str(root),
+                    "MINDSPORTS_STATE_DIR": str(root / "bin"),
+                    "MINDSPORTS_TMP_DIR": str(root / "tmp"),
+                    "MINDSPORTS_RUNTIME_DIR": str(runtime),
+                    "MINDSPORTS_DATA_DIR": str(root / "data"),
+                    "MINDSPORTS_LANG_DIR": str(root / "data" / "lang"),
+                    "MINDSPORTS_CHROMIUM": str(_ROOT / "tests" / "fakes" / "fake_chromium.py"),
+                    "MINDSPORTS_NO_POPUP": "1",
+                    "MINDSPORTS_NO_FRONTEND_WINDOW": "1",
+                    "PYTHONPATH": str(_ROOT / "firmware" / "code"),
+                }
+            )
+            daemon = subprocess.Popen(
+                [sys.executable, "-m", "mindsports", "--runtime-dir", str(runtime)],
+                cwd=str(root),
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                wait_for(lambda: (runtime / "boot.json").is_file())
+                self.assertEqual(ota_state.active_slot(), "B")
+                self.assertIsNone(ota_state.read_pending())
+                self.assertEqual(ota_state.current_version(), "v1.1")
+                self.assertEqual(
+                    (ota_state.slot_dir("B") / "resources" / "version-marker.txt").read_text(
+                        encoding="utf-8"
+                    ),
+                    "v1.1\n",
+                )
+                self.assertEqual(
+                    ota_state.compute_tree_hash(ota_state.slot_dir("A")),
+                    ota_state.compute_tree_hash(ota_state.slot_dir("B")),
+                )
+                self.assertFalse(txn_dir.exists())
+                daemon.send_signal(signal.SIGTERM)
+                self.assertEqual(daemon.wait(timeout=15), 0)
+            finally:
+                if daemon.poll() is None:
+                    daemon.kill()
+                    daemon.wait(timeout=5)
 
     def test_tree_hash_ignores_pycache_and_detects_changes(self) -> None:
         with temp_distribution() as root:

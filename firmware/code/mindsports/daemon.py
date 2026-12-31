@@ -513,7 +513,6 @@ def run_daemon(args: argparse.Namespace) -> int:
         _log(runtime_dir, f"failed to start control server: {exc}")
 
     try:
-        pending_fail_stage: str | None = None
         while True:
             pending = ota_state.read_pending()
             if pending is not None:
