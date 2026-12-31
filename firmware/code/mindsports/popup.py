@@ -47,3 +47,39 @@ def show_error(title: str, message: str) -> None:
     except (OSError, subprocess.SubprocessError):
         pass
     sys.stderr.write(f"[popup] {title}: {message}\n")
+
+
+def ask_yes_no(title: str, message: str, *, default: bool = True) -> bool:
+    """Best-effort native yes/no dialog used for partition/repair decisions."""
+    if os.environ.get("MINDSPORTS_NO_POPUP"):
+        sys.stderr.write(f"[popup yes/no default={default}] {title}: {message}\n")
+        return default
+    if not _has_display():
+        sys.stderr.write(f"[popup yes/no default={default}] {title}: {message}\n")
+        return default
+    try:
+        if shutil.which("zenity"):
+            result = subprocess.run(
+                [
+                    "zenity",
+                    "--question",
+                    "--title",
+                    title,
+                    "--text",
+                    message,
+                    "--no-wrap",
+                ],
+                check=False,
+                timeout=60,
+            )
+            return result.returncode == 0
+        if shutil.which("kdialog"):
+            result = subprocess.run(
+                ["kdialog", "--title", title, "--yesno", message],
+                check=False,
+                timeout=60,
+            )
+            return result.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return default

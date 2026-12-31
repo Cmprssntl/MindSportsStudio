@@ -31,7 +31,8 @@ def _extend_chess_path() -> None:
     override = os.environ.get("MINDSPORTS_CHESS_PYTHON_PATH", "").strip()
     candidates = [Path(override)] if override else []
     root = app_root()
-    # Sibling project checkout used in development (read-only use of its venv).
+    # Bundled lib dependencies plus sibling project checkout used in development.
+    candidates.append(root / "lib" / "python" / "site-packages")
     candidates.append(root.parent / "chess" / ".venv")
     candidates.append(root / ".venv")
     for venv in candidates:

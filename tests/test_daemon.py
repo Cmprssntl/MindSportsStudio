@@ -5,7 +5,7 @@ import sys as _sys
 from pathlib import Path as _Path
 
 _ROOT = _Path(__file__).resolve().parents[1]
-_PROGRAM = _ROOT / "program"
+_PROGRAM = _ROOT / "firmware" / "code"
 for _path in (_ROOT, _PROGRAM):
     if str(_path) not in _sys.path:
         _sys.path.insert(0, str(_path))
@@ -58,6 +58,8 @@ class DaemonIntegrationTests(unittest.TestCase):
         self.env.update(
             {
                 "MINDSPORTS_RUNTIME_DIR": str(self.runtime),
+                "MINDSPORTS_STATE_DIR": str(self.runtime / "bin"),
+                "MINDSPORTS_TMP_DIR": str(self.runtime / "tmp"),
                 "MINDSPORTS_CHROMIUM": str(FAKE_CHROMIUM),
                 "MINDSPORTS_NO_POPUP": "1",
                 "MINDSPORTS_DATA_DIR": str(self.runtime / "data"),
@@ -100,7 +102,7 @@ class DaemonIntegrationTests(unittest.TestCase):
                 "--runtime-dir",
                 str(self.runtime),
                 "--renderer-dir",
-                str(ROOT / "resources" / "renderer"),
+                str(ROOT / "firmware" / "resources" / "renderer"),
             ],
             cwd=ROOT,
             env=env,
@@ -128,7 +130,7 @@ class DaemonIntegrationTests(unittest.TestCase):
             health = json.loads(response.read().decode("utf-8"))
         self.assertEqual(health["status"], "ok")
 
-        lock_info = self.runtime_json("daemon.lock")
+        lock_info = json.loads((self.runtime / "bin" / "daemon.lock").read_text(encoding="utf-8"))
         self.assertEqual(lock_info["pid"], daemon.pid)
         self.assertEqual(lock_info["state"], "running")
 
@@ -156,7 +158,12 @@ class DaemonIntegrationTests(unittest.TestCase):
         self.assertEqual(daemon.wait(timeout=10), 0)
         wait_until(lambda: not any(pid_alive(pid) for pid in children if pid))
         self.assertFalse((self.runtime / "boot.json").exists())
-        self.assertEqual(self.runtime_json("daemon.lock")["state"], "stopped")
+        self.assertEqual(
+            json.loads((self.runtime / "bin" / "daemon.lock").read_text(encoding="utf-8"))[
+                "state"
+            ],
+            "stopped",
+        )
 
     def test_child_crash_reports_error_and_cleans_up(self) -> None:
         daemon = self.start_daemon(
@@ -177,7 +184,12 @@ class DaemonIntegrationTests(unittest.TestCase):
 
         self.assertEqual(daemon.wait(timeout=10), 1)
         wait_until(lambda: not any(pid_alive(pid) for pid in children if pid))
-        self.assertEqual(self.runtime_json("daemon.lock")["state"], "error")
+        self.assertEqual(
+            json.loads((self.runtime / "bin" / "daemon.lock").read_text(encoding="utf-8"))[
+                "state"
+            ],
+            "error",
+        )
         self.assertFalse((self.runtime / "boot.json").exists())
         self.assertFalse((self.runtime / "backend.json").exists())
 
@@ -185,7 +197,12 @@ class DaemonIntegrationTests(unittest.TestCase):
         daemon = self.start_daemon({"FAKE_CHROMIUM_EXIT_AFTER": "1.0"})
         wait_until(lambda: self.runtime_json("boot.json"))
         self.assertEqual(daemon.wait(timeout=10), 0)
-        self.assertEqual(self.runtime_json("daemon.lock")["state"], "stopped")
+        self.assertEqual(
+            json.loads((self.runtime / "bin" / "daemon.lock").read_text(encoding="utf-8"))[
+                "state"
+            ],
+            "stopped",
+        )
 
 
 if __name__ == "__main__":

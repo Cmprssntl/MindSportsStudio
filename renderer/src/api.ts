@@ -41,6 +41,7 @@ export const getCatalog = () => api<{ games: CatalogGame[] }>("/api/catalog");
 export interface AppSettings {
   ui_scale?: number;
   animation_ms?: number;
+  auto_check_update?: boolean;
   [key: string]: unknown;
 }
 
@@ -73,3 +74,45 @@ export const deleteSession = (sessionId: string) =>
 
 export const exitApp = () =>
   postJson<{ ok: boolean }>("/api/app/exit", {});
+
+export interface UpdateRelease {
+  version: string;
+  tag?: string;
+  kind?: string;
+  url?: string;
+  sha256?: string | null;
+}
+
+export interface UpdateCheckResult {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  release?: UpdateRelease | null;
+  releases?: UpdateRelease[];
+  error?: string | null;
+  manual?: boolean;
+}
+
+export interface UpdateInstallResult {
+  ok: boolean;
+  restart_required?: boolean;
+  requires_confirmation?: boolean;
+  error?: string;
+  up_to_date?: boolean;
+  pending?: Record<string, unknown> | null;
+}
+
+export const getUpdateStatus = () =>
+  api<Record<string, unknown>>("/api/app/update/status");
+
+export const checkUpdate = (manual = true) =>
+  postJson<UpdateCheckResult>("/api/app/update/check", { manual });
+
+export const installUpdate = (
+  targetVersion: string | null,
+  confirmOverwrite = false,
+) =>
+  postJson<UpdateInstallResult>("/api/app/update/install", {
+    target_version: targetVersion,
+    confirm_overwrite: confirmOverwrite,
+  });

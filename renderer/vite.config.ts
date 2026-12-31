@@ -3,7 +3,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
   base: "/",
   build: {
-    outDir: "../../resources/renderer",
+    outDir: "../firmware/resources/renderer",
     emptyOutDir: true,
   },
   server: {

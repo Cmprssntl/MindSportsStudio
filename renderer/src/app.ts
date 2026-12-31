@@ -1,4 +1,5 @@
 import {
+  checkUpdate,
   chessProfile,
   createChessSession,
   deleteSession,
@@ -8,6 +9,8 @@ import {
   getHealth,
   getSession,
   getSettings,
+  getUpdateStatus,
+  installUpdate,
   saveSettings,
 } from "./api";
 import { ChessGameView } from "./chess/gameView";
@@ -207,6 +210,11 @@ export class App {
   private casualTouched = false;
   private uiScale = DEFAULT_UI_SCALE;
   private moveAnimationMs = DEFAULT_MOVE_ANIMATION_MS;
+  private autoCheckUpdate = false;
+  private updateBusy = false;
+  private updateMessage = "";
+  private updateAvailableVersion: string | null = null;
+  private updateRestartRequired = false;
 
   private setup: SetupState = {
     careerMode: "ranked",
@@ -258,6 +266,13 @@ export class App {
         }
         return;
       }
+      if (target.id === "settings-auto-update") {
+        this.autoCheckUpdate = target.checked;
+        void saveSettings({ auto_check_update: this.autoCheckUpdate }).catch(
+          () => undefined,
+        );
+        return;
+      }
       if (this.screen === "setup") this.handleSetupChange(target);
     });
     this.root.addEventListener("input", (event) => {
@@ -297,6 +312,12 @@ export class App {
           // ignore storage errors
         }
       }
+      this.autoCheckUpdate = settings.auto_check_update === true;
+      if (this.autoCheckUpdate) {
+        window.setTimeout(() => {
+          void this.refreshUpdateStatus();
+        }, 2500);
+      }
       await this.refreshOptions(true);
       this.connectEvents();
       if (this.screen === "title") this.renderTitle();
@@ -311,6 +332,99 @@ export class App {
     void saveSettings({ ui_scale: this.uiScale }).catch(() => undefined);
     const current = this.root.querySelector<HTMLElement>("#ui-scale-current");
     if (current) current.textContent = `${this.uiScale}%`;
+  }
+
+  private async refreshUpdateStatus(): Promise<void> {
+    try {
+      const status = await getUpdateStatus();
+      const updateStatus = status.update_status as
+        | { update_available?: boolean; latest_version?: string; state?: string }
+        | undefined;
+      if (updateStatus?.update_available && updateStatus.latest_version) {
+        this.updateAvailableVersion = updateStatus.latest_version;
+        if (!this.updateMessage) {
+          this.updateMessage = `发现新版本 ${updateStatus.latest_version}，可在“通用设置”中查看并更新。`;
+        }
+        this.toast(this.updateMessage, "info");
+      }
+    } catch {
+      // auto status refresh is best-effort
+    }
+  }
+
+  private async checkForUpdates(): Promise<void> {
+    if (this.updateBusy) return;
+    this.updateBusy = true;
+    this.updateMessage = "正在检查更新…";
+    if (this.screen === "general-settings") this.renderGeneralSettings();
+    try {
+      const result = await checkUpdate(true);
+      if (result.error) {
+        this.updateMessage = `检查更新失败：${result.error}`;
+        this.updateAvailableVersion = null;
+      } else if (result.update_available) {
+        this.updateAvailableVersion = result.latest_version;
+        this.updateMessage = `发现新版本 ${result.latest_version}（当前 ${result.current_version}）`;
+      } else {
+        this.updateAvailableVersion = null;
+        this.updateMessage = `当前已是最新版本（${result.current_version}）`;
+      }
+    } catch (error) {
+      this.updateMessage = `检查更新失败：${(error as Error).message}`;
+      this.updateAvailableVersion = null;
+    } finally {
+      this.updateBusy = false;
+      if (this.screen === "general-settings") this.renderGeneralSettings();
+    }
+  }
+
+  private async installAvailableUpdate(): Promise<void> {
+    if (this.updateBusy) return;
+    const target = this.updateAvailableVersion;
+    if (!target) return;
+    if (
+      !window.confirm(
+        `确定下载并安装版本 ${target} 吗？安装期间将暂停写入用户数据，完成后需要重启应用。`,
+      )
+    ) {
+      return;
+    }
+    this.updateBusy = true;
+    this.updateMessage = "正在下载并安装更新…";
+    if (this.screen === "general-settings") this.renderGeneralSettings();
+    try {
+      let result = await installUpdate(target, false);
+      if (result.requires_confirmation) {
+        if (
+          !window.confirm(
+            "固件分区已被修改，继续更新会覆盖这些修改。确定继续吗？",
+          )
+        ) {
+          this.updateMessage = "已取消更新（分区修改未覆盖）。";
+          return;
+        }
+        result = await installUpdate(target, true);
+      }
+      if (!result.ok) {
+        this.updateMessage = `更新失败：${result.error ?? "未知错误"}`;
+        return;
+      }
+      this.updateRestartRequired = true;
+      this.updateMessage = "更新已安装，需要重启应用后生效。";
+      if (
+        window.confirm(
+          "更新已安装，需要重启应用才能生效。现在退出应用吗？（稍后退出也可以，但请勿继续修改数据）",
+        )
+      ) {
+        await this.exitApplication();
+        return;
+      }
+    } catch (error) {
+      this.updateMessage = `更新失败：${(error as Error).message}`;
+    } finally {
+      this.updateBusy = false;
+      if (this.screen === "general-settings") this.renderGeneralSettings();
+    }
   }
 
   private setMoveAnimationMs(ms: number): void {
@@ -504,6 +618,10 @@ export class App {
       if (window.confirm("确定要重置生涯等级分、统计与历史记录吗？")) {
         await this.resetCareer();
       }
+    } else if (action === "update-check") {
+      await this.checkForUpdates();
+    } else if (action === "update-install") {
+      await this.installAvailableUpdate();
     } else if (action === "install-stockfish") {
       await this.installStockfish();
     } else if (action === "engine-add") {
@@ -1347,6 +1465,37 @@ export class App {
               )}
               <div class="muted small">当前 <b id="ui-scale-current">${this.uiScale}%</b>；调整整个界面的缩放比例，立即生效并保存到数据目录。</div>
             </div>
+          </section>
+          <section class="panel">
+            <div class="panel-head"><h2>软件更新</h2></div>
+            <label class="checkbox-row">
+              <input type="checkbox" id="settings-auto-update" ${
+                this.autoCheckUpdate ? "checked" : ""
+              } /> 启动后自动检查更新（发现新版本时提示）
+            </label>
+            <div class="inline-row">
+              <button type="button" class="small" data-app-action="update-check" ${
+                this.updateBusy ? "disabled" : ""
+              }>${this.updateBusy ? "处理中…" : "检查更新"}</button>
+              ${
+                this.updateAvailableVersion
+                  ? `<button type="button" class="primary small" data-app-action="update-install" ${
+                      this.updateBusy ? "disabled" : ""
+                    }>安装 ${escapeHtml(this.updateAvailableVersion)}</button>`
+                  : ""
+              }
+            </div>
+            ${
+              this.updateMessage
+                ? `<div class="muted small" id="update-message">${escapeHtml(this.updateMessage)}</div>`
+                : ""
+            }
+            ${
+              this.updateRestartRequired
+                ? `<div class="notice warning">更新已安装，请退出并重新启动应用以生效。</div>`
+                : ""
+            }
+            <p class="hint">更新会下载到临时目录，安装到非活动固件分区，并在下次启动时校验、测试和切换；修改过的分区需要确认覆盖。</p>
           </section>
         </main>
       </div>

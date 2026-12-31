@@ -1,11 +1,15 @@
-"""Boot interpreter: backend -> Chromium kernel -> Python frontend."""
+"""Boot interpreter: spawn logic/render/user layers, report PIDs, then exit.
+
+The daemon performs firmware validation and startup orchestration; this script
+is launched from the active firmware slot's ``code/boot.py`` and hands the
+three layer processes back to the daemon.
+"""
 
 from __future__ import annotations
 
 import argparse
 import json
 import os
-import signal
 import subprocess
 import sys
 import threading
@@ -16,17 +20,18 @@ from typing import Any
 from . import browser
 from .events import emit
 from .net import allocate_port, backend_healthy
-from .paths import ensure_runtime_dir, log_path, renderer_dist_dir, runtime_environment
-
-
-def _atomic_write(path: Path, payload: dict[str, Any]) -> None:
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+from .paths import (
+    code_dir,
+    ensure_runtime_dir,
+    log_path,
+    python_executable,
+    renderer_dist_dir,
+    runtime_environment,
+)
 
 
 def _terminate_children(children: dict[str, subprocess.Popen[Any]], timeout: float = 4.0) -> None:
-    for name, proc in children.items():
+    for proc in children.values():
         if proc.poll() is None:
             try:
                 proc.terminate()
@@ -71,6 +76,10 @@ def _read_line_with_timeout(proc: subprocess.Popen[Any], timeout: float) -> str 
     return result[0]
 
 
+def _layer_env() -> dict[str, str]:
+    return runtime_environment()
+
+
 def run_boot(args: argparse.Namespace) -> int:
     runtime_dir = ensure_runtime_dir(args.runtime_dir)
     for name in ("backend.json", "chromium.json", "boot.json", "exit.request"):
@@ -80,27 +89,23 @@ def run_boot(args: argparse.Namespace) -> int:
             pass
 
     children: dict[str, subprocess.Popen[Any]] = {}
-    shutting_down = False
-    failure: tuple[str, str] | None = None
-
-    def stop_all() -> None:
-        _terminate_children(children)
-
-    def handle_signal(signum: int, _frame: Any) -> None:
-        nonlocal shutting_down
-        shutting_down = True
-
-    signal.signal(signal.SIGTERM, handle_signal)
-    signal.signal(signal.SIGINT, handle_signal)
-
     try:
-        # 1. Logic backend
+        python = python_executable()
+        layer_dir = code_dir()
+        main_script = layer_dir / "main.py"
+        tk_script = layer_dir / "tk.py"
+        if not main_script.is_file() or not tk_script.is_file():
+            raise RuntimeError(
+                f"firmware code entry scripts missing in {layer_dir} "
+                "(expected main.py and tk.py)"
+            )
+
+        # 1. Logic layer
         backend_log = open(log_path(runtime_dir, "backend"), "ab")
         backend_proc = subprocess.Popen(
             [
-                sys.executable,
-                "-m",
-                "mindsports.backend",
+                python,
+                str(main_script),
                 "--host",
                 "127.0.0.1",
                 "--port",
@@ -113,7 +118,7 @@ def run_boot(args: argparse.Namespace) -> int:
             stdin=subprocess.DEVNULL,
             stdout=backend_log,
             stderr=backend_log,
-            env=runtime_environment(),
+            env=_layer_env(),
         )
         children["backend"] = backend_proc
         emit("component_started", component="backend", pid=backend_proc.pid)
@@ -123,7 +128,9 @@ def run_boot(args: argparse.Namespace) -> int:
         backend_info: dict[str, Any] | None = None
         while time.monotonic() < deadline:
             if backend_proc.poll() is not None:
-                raise RuntimeError(f"backend exited early with code {backend_proc.returncode}")
+                raise RuntimeError(
+                    f"backend exited early with code {backend_proc.returncode}"
+                )
             if backend_info_path.is_file():
                 try:
                     candidate = json.loads(backend_info_path.read_text(encoding="utf-8"))
@@ -139,7 +146,7 @@ def run_boot(args: argparse.Namespace) -> int:
         base_url = str(backend_info["url"]).rstrip("/") + "/"
         emit("component_ready", component="backend", url=base_url)
 
-        # 2. Chromium kernel (can be bypassed for headless framework tests)
+        # 2. Render layer (can be bypassed for headless framework tests)
         chromium_proc: subprocess.Popen[Any] | None = None
         cdp_url = ""
         headless = False
@@ -148,8 +155,8 @@ def run_boot(args: argparse.Namespace) -> int:
             if not chromium:
                 raise RuntimeError(
                     "Chromium not found; restore the bundled kernel under "
-                    "resources/vendor/chrome-headless-shell (see its README), "
-                    "install Chromium/Chrome, or set MINDSPORTS_CHROMIUM"
+                    "lib/chrome-headless-shell, install Chromium/Chrome, or set "
+                    "MINDSPORTS_CHROMIUM"
                 )
             cdp_port = allocate_port()
             profile_dir = runtime_dir / "chromium-profile"
@@ -176,23 +183,34 @@ def run_boot(args: argparse.Namespace) -> int:
                 process=chromium_proc,
             )
             cdp_url = f"http://127.0.0.1:{cdp_port}"
-            _atomic_write(
-                runtime_dir / "chromium.json",
-                {
-                    "pid": chromium_proc.pid,
-                    "cdp_url": cdp_url,
-                    "target": target,
-                    "app_url": base_url,
-                    "headless": headless,
-                },
+            chromium_info_path = runtime_dir / "chromium.json"
+            chromium_tmp = chromium_info_path.with_suffix(".json.tmp")
+            chromium_tmp.write_text(
+                json.dumps(
+                    {
+                        "pid": chromium_proc.pid,
+                        "cdp_url": cdp_url,
+                        "target": target,
+                        "app_url": base_url,
+                        "headless": headless,
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
             )
-            emit("component_ready", component="chromium", cdp_url=cdp_url)
+            chromium_tmp.replace(chromium_info_path)
+            emit(
+                "component_ready",
+                component="chromium",
+                cdp_url=cdp_url,
+                target=target,
+                headless=headless,
+            )
 
-        # 3. Python frontend (user layer)
+        # 3. User layer
         frontend_cmd = [
-            sys.executable,
-            "-m",
-            "mindsports.frontend",
+            python,
+            str(tk_script),
             "--backend-url",
             base_url,
             "--runtime-dir",
@@ -212,78 +230,48 @@ def run_boot(args: argparse.Namespace) -> int:
             stderr=frontend_log,
             text=True,
             bufsize=1,
-            env=runtime_environment(),
+            env=_layer_env(),
         )
         children["frontend"] = frontend_proc
         emit("component_started", component="frontend", pid=frontend_proc.pid)
         line = _read_line_with_timeout(frontend_proc, args.frontend_timeout)
         if line is None:
             if frontend_proc.poll() is not None:
-                raise RuntimeError(f"frontend exited early with code {frontend_proc.returncode}")
+                raise RuntimeError(
+                    f"frontend exited early with code {frontend_proc.returncode}"
+                )
             raise TimeoutError("frontend did not report ready in time")
         try:
             frontend_event = json.loads(line)
         except ValueError:
             frontend_event = {}
         if frontend_event.get("event") != "ready":
-            raise RuntimeError(f"frontend did not become ready: {line.strip()[:200]}")
+            raise RuntimeError(
+                f"frontend did not become ready: {line.strip()[:200]}"
+            )
 
-        _atomic_write(
-            runtime_dir / "boot.json",
-            {
-                "pid": os.getpid(),
-                "backend_url": base_url,
-                "cdp_url": cdp_url,
-                "frontend_pid": frontend_proc.pid,
-                "chromium_pid": chromium_proc.pid if chromium_proc else None,
-                "state": "running",
-            },
+        pids = {
+            "backend": backend_proc.pid,
+            "frontend": frontend_proc.pid,
+            "chromium": chromium_proc.pid if chromium_proc else None,
+        }
+        emit(
+            "ready",
+            boot_pid=os.getpid(),
+            backend_url=base_url,
+            cdp_url=cdp_url,
+            frontend_pid=frontend_proc.pid,
+            chromium_pid=chromium_proc.pid if chromium_proc else None,
+            backend_pid=backend_proc.pid,
+            headless=headless,
+            pids=pids,
         )
-        emit("ready", backend_url=base_url, cdp_url=cdp_url, frontend_pid=frontend_proc.pid)
-
-        # Supervision loop
-        while True:
-            if shutting_down:
-                break
-            for name in ("backend", "chromium", "frontend"):
-                proc = children.get(name)
-                if proc is None:
-                    continue
-                code = proc.poll()
-                if code is None:
-                    continue
-                if name == "chromium" and code == 0 and args.no_chromium is False:
-                    # User closed the Chromium window: normal shutdown.
-                    shutting_down = True
-                    break
-                if name == "frontend" and code == 0:
-                    shutting_down = True
-                    break
-                if name == "chromium" and args.no_chromium:
-                    continue
-                failure = (name, f"{name} exited unexpectedly with code {code}")
-                shutting_down = True
-                break
-            if shutting_down and failure is None:
-                break
-            time.sleep(0.1)
-
-        if failure is not None:
-            emit("error", component=failure[0], message=failure[1])
-            stop_all()
-            return 1
-        emit("shutdown", reason="normal")
-        stop_all()
+        # Hand the layer PIDs to the daemon; do not terminate children here.
         return 0
     except Exception as exc:  # noqa: BLE001 - report all startup failures to daemon
         emit("error", component="boot", message=str(exc))
-        stop_all()
+        _terminate_children(children)
         return 1
-    finally:
-        try:
-            (runtime_dir / "boot.json").unlink()
-        except FileNotFoundError:
-            pass
 
 
 def main(argv: list[str] | None = None) -> int:

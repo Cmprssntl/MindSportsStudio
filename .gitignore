@@ -4,23 +4,31 @@ __pycache__/
 *.pyc
 .ruff_cache/
 
-# Program source build products
-program/renderer/node_modules/
-program/renderer/tsconfig.tsbuildinfo
+# Developer renderer source build products
+renderer/node_modules/
+renderer/tsconfig.tsbuildinfo
 
-# Runtime resources are rebuilt locally; the distro Chromium shell is shipped
-# directly in the project (with its license notices), while Stockfish stays
-# locally provisioned.
-resources/renderer/
-resources/vendor/*
-!resources/vendor/.gitkeep
-!resources/vendor/chrome-headless-shell/
-!resources/vendor/chrome-headless-shell/**
+# Firmware payload build products (built into firmware/resources)
+firmware/resources/renderer/
 
-# Portable user data / logs (distribution default data root)
-data/*
-!data/.gitkeep
+# Runtime firmware slots (A/B) and runtime/OTA temp state
+firmware/A/
+firmware/B/
+tmp/*
+!tmp/.gitkeep
 
-# Packaged launcher artifacts
+# Bundled external packages: Chromium shell is shipped; Stockfish stays local
+lib/*
+!lib/.gitkeep
+!lib/chrome-headless-shell/
+!lib/chrome-headless-shell/**
+
+# Persistent daemon/OTA state in bin (launcher binaries are local artifacts)
 bin/*
 !bin/.gitkeep
+
+# Portable user data (lang files are tracked; user profiles/settings are local)
+data/*
+!data/.gitkeep
+!data/lang/
+!data/lang/**

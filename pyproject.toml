@@ -18,10 +18,10 @@ dev = ["ruff>=0.6", "chess>=2.0"]
 mindsports = "mindsports.cli:main"
 
 [tool.setuptools]
-package-dir = {"" = "program"}
+package-dir = {"" = "firmware/code"}
 
 [tool.setuptools.packages.find]
-where = ["program"]
+where = ["firmware/code"]
 include = ["mindsports*"]
 
 [tool.ruff]

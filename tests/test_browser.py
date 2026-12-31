@@ -5,7 +5,7 @@ import sys as _sys
 from pathlib import Path as _Path
 
 _ROOT = _Path(__file__).resolve().parents[1]
-_PROGRAM = _ROOT / "program"
+_PROGRAM = _ROOT / "firmware" / "code"
 for _path in (_ROOT, _PROGRAM):
     if str(_path) not in _sys.path:
         _sys.path.insert(0, str(_path))
@@ -54,7 +54,7 @@ class BrowserArgsTests(unittest.TestCase):
         self.assertIsNotNone(binary)
         assert binary is not None
         self.assertEqual(binary.name, "chromium-headless-shell")
-        bundle = _ROOT / "resources" / "vendor" / "chrome-headless-shell"
+        bundle = _ROOT / "lib" / "chrome-headless-shell"
         self.assertTrue((bundle / "VERSION").is_file())
         self.assertIn(
             browser.CHROME_HEADLESS_SHELL_VERSION,
@@ -69,7 +69,7 @@ class BrowserArgsTests(unittest.TestCase):
     def test_chromium_environment_prepends_bundled_library_dir(self) -> None:
         if sys.platform == "win32":
             self.skipTest("LD_LIBRARY_PATH is Unix-only")
-        binary = Path("/opt/mss/resources/vendor/chrome-headless-shell/linux64/chromium-headless-shell")
+        binary = Path("/opt/mss/lib/chrome-headless-shell/linux64/chromium-headless-shell")
         env = browser.chromium_environment(
             binary, {"LD_LIBRARY_PATH": "/custom/libs", "PATH": "/usr/bin"}
         )

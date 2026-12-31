@@ -55,12 +55,12 @@ def data_dir() -> Path:
 
 
 def bundled_stockfish_path(root: Path | None = None) -> Path | None:
-    """Locate a bundled Stockfish binary under ``resources/vendor/stockfish``."""
+    """Locate a bundled Stockfish binary under ``lib/stockfish``."""
     binary_name = "stockfish.exe" if sys.platform == "win32" else "stockfish"
     if root is None:
         bundled_dir = bundled_stockfish_dir()
     else:
-        bundled_dir = Path(root) / "resources" / "vendor" / "stockfish"
+        bundled_dir = Path(root) / "lib" / "stockfish"
     candidates = [
         bundled_dir / binary_name,
         bundled_dir / "stockfish",
@@ -77,9 +77,9 @@ def write_bundled_stockfish(target: Path) -> bool:
     """Copy the bundled Stockfish binary into the user data engines folder.
 
     The binary is intentionally not committed to git (it is large) and lives
-    in ``resources/vendor/stockfish/`` in a prepared distribution. When present
-    we mirror it into the writable data directory so the backend can report the
-    built-in engine as available without touching read-only resources.
+    in ``lib/stockfish/`` in a prepared distribution. When present we mirror
+    it into the writable data directory so the backend can report the built-in
+    engine as available without touching read-only resources.
     """
     target = target.resolve()
     if target.is_file():
@@ -87,7 +87,7 @@ def write_bundled_stockfish(target: Path) -> bool:
     for source in (
         bundled_stockfish_dir() / "stockfish",
         bundled_stockfish_dir() / "stockfish.exe",
-        app_root() / "resources" / "vendor" / "stockfish" / "stockfish",
+        app_root() / "lib" / "stockfish" / "stockfish",
     ):
         if source.is_file():
             target.parent.mkdir(parents=True, exist_ok=True)

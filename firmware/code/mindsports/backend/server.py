@@ -16,6 +16,7 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 
 from .. import __version__
+from ..control import request_daemon
 from ..paths import data_dir, ensure_runtime_dir, lang_dir, renderer_dist_dir
 from .registry import GameService, default_service
 
@@ -111,6 +112,16 @@ class BackendHandler(BaseHTTPRequestHandler):
         if path == "/api/settings":
             self._send_json(HTTPStatus.OK, self._read_settings())
             return
+        if path in {"/api/app/update", "/api/app/update/status"}:
+            try:
+                payload = request_daemon(self.server.runtime_dir, "GET", "/status", timeout=5.0)
+                payload["update_status"] = request_daemon(
+                    self.server.runtime_dir, "GET", "/update/status", timeout=5.0
+                )
+                self._send_json(HTTPStatus.OK, payload)
+            except RuntimeError as exc:
+                self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
+            return
         if path.startswith("/api/games/") and path.endswith("/options"):
             game_id = path[len("/api/games/") : -len("/options")].strip("/")
             try:
@@ -156,6 +167,15 @@ class BackendHandler(BaseHTTPRequestHandler):
                 pass
             self._send_json(HTTPStatus.OK, {"ok": True})
             return
+        if (
+            path not in {"/api/app/update/check", "/api/app/update/install"}
+            and (self.server.runtime_dir / "data.freeze").exists()
+        ):
+            self._send_json(
+                HTTPStatus.LOCKED,
+                {"error": "user data is frozen while an update is pending restart"},
+            )
+            return
         if path == "/api/settings":
             if not isinstance(body, dict):
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "settings must be an object"})
@@ -168,6 +188,39 @@ class BackendHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
                 return
             self._send_json(HTTPStatus.OK, current)
+            return
+        if path == "/api/app/update/check":
+            payload = body if isinstance(body, dict) else {}
+            try:
+                result = request_daemon(
+                    self.server.runtime_dir,
+                    "POST",
+                    "/update/check",
+                    {"manual": payload.get("manual", True)},
+                    timeout=30.0,
+                )
+            except RuntimeError as exc:
+                self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
+                return
+            self._send_json(HTTPStatus.OK, result)
+            return
+        if path == "/api/app/update/install":
+            payload = body if isinstance(body, dict) else {}
+            try:
+                result = request_daemon(
+                    self.server.runtime_dir,
+                    "POST",
+                    "/update/install",
+                    {
+                        "target_version": payload.get("target_version"),
+                        "confirm_overwrite": bool(payload.get("confirm_overwrite", False)),
+                    },
+                    timeout=300.0,
+                )
+            except RuntimeError as exc:
+                self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
+                return
+            self._send_json(HTTPStatus.OK, result)
             return
         if path.startswith("/api/games/") and path.endswith("/sessions"):
             game_id = path[len("/api/games/") : -len("/sessions")].strip("/")
@@ -215,6 +268,12 @@ class BackendHandler(BaseHTTPRequestHandler):
 
     def do_DELETE(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
+        if (self.server.runtime_dir / "data.freeze").exists():
+            self._send_json(
+                HTTPStatus.LOCKED,
+                {"error": "user data is frozen while an update is pending restart"},
+            )
+            return
         if path.startswith("/api/sessions/"):
             session_id = path[len("/api/sessions/") :].strip("/")
             try:

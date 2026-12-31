@@ -18,7 +18,7 @@ from .paths import bundled_browser_root
 
 
 # Debian 12 (bookworm) chromium-headless-shell package build shipped in
-# resources/vendor/chrome-headless-shell/linux64 (see its README/licenses).
+# lib/chrome-headless-shell/linux64 (see its README/licenses).
 CHROME_HEADLESS_SHELL_VERSION = "156.0.8078.159-1~deb12u1"
 
 # The distro build is currently vendored for Linux x86_64 only. Other hosts
@@ -54,7 +54,7 @@ def bundled_browser_path(root: Path | None = None) -> Path | None:
     if root is None:
         base = bundled_browser_root() / platform_key
     else:
-        base = Path(root) / "resources" / "vendor" / "chrome-headless-shell" / platform_key
+        base = Path(root) / "lib" / "chrome-headless-shell" / platform_key
     for name in browser_binary_names():
         binary = base / name
         if not binary.is_file():
