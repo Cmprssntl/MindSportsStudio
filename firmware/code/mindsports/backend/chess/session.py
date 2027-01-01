@@ -144,6 +144,38 @@ def empty_career_stats() -> dict[str, Any]:
     }
 
 
+def empty_puzzle_stats() -> dict[str, int]:
+    """Lifetime Lichess puzzle training counters (persisted in chess_profiles.json)."""
+    return {
+        "successful_moves": 0,
+        "failed_moves": 0,
+        "completed": 0,
+        "completed_rating_sum": 0,
+        "solved_without_answer": 0,
+        "solved_without_answer_rating_sum": 0,
+        "no_hint": 0,
+        "no_hint_rating_sum": 0,
+        "no_wrong": 0,
+        "no_wrong_rating_sum": 0,
+        "perfect": 0,
+        "perfect_rating_sum": 0,
+        "hints_used": 0,
+        "answers_viewed": 0,
+        "skipped": 0,
+    }
+
+
+def normalize_puzzle_stats(raw: Any) -> dict[str, int]:
+    stats = empty_puzzle_stats()
+    if isinstance(raw, dict):
+        for key in stats:
+            try:
+                stats[key] = max(0, int(raw.get(key, 0) or 0))
+            except (TypeError, ValueError):
+                stats[key] = 0
+    return stats
+
+
 def normalize_career_stats(raw: Any) -> dict[str, Any]:
     stats = empty_career_stats()
     if not isinstance(raw, dict):
@@ -355,6 +387,7 @@ class ProfileStore:
         self.engines: dict[str, EngineRecord] = {}
         self.career = CareerRecord()
         self.history: list[HistoryEntry] = []
+        self.puzzle_stats = empty_puzzle_stats()
         self._load()
 
     def _load(self) -> None:
@@ -403,6 +436,7 @@ class ProfileStore:
                         self.history.append(HistoryEntry(**item))
                     except TypeError:
                         continue
+        self.puzzle_stats = normalize_puzzle_stats(raw.get("puzzle_stats"))
         self.ensure_defaults()
 
     def ensure_defaults(self) -> None:
@@ -442,6 +476,7 @@ class ProfileStore:
             "engines": [asdict(engine) for engine in self.engines.values()],
             "career": asdict(self.career),
             "history": [asdict(item) for item in self.history[-200:]],
+            "puzzle_stats": dict(self.puzzle_stats),
         }
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -541,6 +576,100 @@ class ProfileStore:
 
     def history_view(self, limit: int = 50) -> list[dict[str, Any]]:
         return [item.public() for item in reversed(self.history[-limit:])]
+
+    # ---------------------------------------------------------- puzzle stats
+    @staticmethod
+    def _puzzle_average(count: int, rating_sum: int) -> float | None:
+        if count <= 0:
+            return None
+        return round(rating_sum / count, 1)
+
+    def puzzle_stats_view(self) -> dict[str, Any]:
+        with self._lock:
+            raw = normalize_puzzle_stats(self.puzzle_stats)
+            return {
+                "successful_moves": raw["successful_moves"],
+                "failed_moves": raw["failed_moves"],
+                "completed_count": raw["completed"],
+                "completed_avg_rating": self._puzzle_average(
+                    raw["completed"], raw["completed_rating_sum"]
+                ),
+                "solved_without_answer_count": raw["solved_without_answer"],
+                "solved_without_answer_avg_rating": self._puzzle_average(
+                    raw["solved_without_answer"],
+                    raw["solved_without_answer_rating_sum"],
+                ),
+                "no_hint_count": raw["no_hint"],
+                "no_hint_avg_rating": self._puzzle_average(
+                    raw["no_hint"], raw["no_hint_rating_sum"]
+                ),
+                "no_wrong_count": raw["no_wrong"],
+                "no_wrong_avg_rating": self._puzzle_average(
+                    raw["no_wrong"], raw["no_wrong_rating_sum"]
+                ),
+                "perfect_count": raw["perfect"],
+                "perfect_avg_rating": self._puzzle_average(
+                    raw["perfect"], raw["perfect_rating_sum"]
+                ),
+                "hints_used": raw["hints_used"],
+                "answers_viewed": raw["answers_viewed"],
+                "skipped_count": raw["skipped"],
+            }
+
+    def record_puzzle_success_move(self) -> None:
+        with self._lock:
+            self.puzzle_stats["successful_moves"] += 1
+            self._write()
+
+    def record_puzzle_failed_move(self) -> None:
+        with self._lock:
+            self.puzzle_stats["failed_moves"] += 1
+            self._write()
+
+    def record_puzzle_hint(self) -> None:
+        with self._lock:
+            self.puzzle_stats["hints_used"] += 1
+            self._write()
+
+    def record_puzzle_answer_viewed(self) -> None:
+        with self._lock:
+            self.puzzle_stats["answers_viewed"] += 1
+            self._write()
+
+    def record_puzzle_skip(self) -> None:
+        with self._lock:
+            self.puzzle_stats["skipped"] += 1
+            self._write()
+
+    def record_puzzle_completion(
+        self,
+        rating: Any,
+        *,
+        used_hint: bool,
+        viewed_answer: bool,
+        had_wrong_move: bool,
+    ) -> None:
+        try:
+            value = max(0, int(rating or 0))
+        except (TypeError, ValueError):
+            value = 0
+        with self._lock:
+            stats = self.puzzle_stats
+            stats["completed"] += 1
+            stats["completed_rating_sum"] += value
+            if not viewed_answer:
+                stats["solved_without_answer"] += 1
+                stats["solved_without_answer_rating_sum"] += value
+                if not used_hint:
+                    stats["no_hint"] += 1
+                    stats["no_hint_rating_sum"] += value
+                if not had_wrong_move:
+                    stats["no_wrong"] += 1
+                    stats["no_wrong_rating_sum"] += value
+                if not used_hint and not had_wrong_move:
+                    stats["perfect"] += 1
+                    stats["perfect_rating_sum"] += value
+            self._write()
 
     def apply_career_result(
         self,
@@ -2737,6 +2866,7 @@ class ChessGame:
                 "ranked_ai_level": lichess.ai_level_for_rating(
                     self.store.career.rating
                 ),
+                "puzzle_stats": self.store.puzzle_stats_view(),
             },
         }
 
@@ -3031,18 +3161,54 @@ class ChessGame:
             "last_move": state.get("last_move"),
             "last_san": state.get("last_san"),
             "last_capture": bool(state.get("last_capture")),
+            "last_piece": state.get("last_piece"),
+            "last_color": state.get("last_color"),
+            "last_check": bool(state.get("last_check")),
             "check": board.is_check(),
         }
 
+    def _lichess_puzzle_stats(self) -> dict[str, Any]:
+        return {"ok": True, "stats": self.store.puzzle_stats_view()}
+
     def _lichess_puzzle(self, payload: dict[str, Any]) -> dict[str, Any]:
-        client, _ = self._require_lichess()
-        mode = str(payload.get("mode") or "daily").lower()
-        difficulty = str(payload.get("difficulty") or "").strip().lower()
+        client, account = self._require_lichess()
+        mode = str(payload.get("mode") or "next").lower()
+        requested = str(payload.get("difficulty") or "").strip().lower()
+        normalized_account = lichess.normalize_account(account)
+        account_puzzle_rating = (normalized_account.get("ratings") or {}).get("puzzle")
+        custom_rating: int | None = None
+        resolved_difficulty = ""
+        if mode != "daily":
+            if requested == "custom":
+                raw_custom = payload.get("custom_rating")
+                try:
+                    custom_rating = max(
+                        400, min(3500, int(round(float(raw_custom))))
+                    )
+                except (TypeError, ValueError):
+                    custom_rating = int(
+                        account_puzzle_rating or lichess.DEFAULT_PUZZLE_RATING
+                    )
+                base_rating = int(
+                    account_puzzle_rating or lichess.DEFAULT_PUZZLE_RATING
+                )
+                resolved_difficulty = lichess.difficulty_for_puzzle_rating(
+                    custom_rating, base_rating
+                )
+            elif requested in {"", "recommended", "auto"}:
+                resolved_difficulty = ""
+            else:
+                resolved_difficulty = lichess.normalize_puzzle_difficulty(requested)
         if mode == "daily":
             raw = client.daily_puzzle()
         else:
-            raw = client.next_puzzle(difficulty=difficulty)
+            raw = client.next_puzzle(difficulty=resolved_difficulty)
         parsed = lichess.parse_puzzle(raw)
+        previous = self._lichess_puzzle_state
+        if previous is not None:
+            old_solution = previous.get("solution") or []
+            if int(previous.get("index", 0)) < len(old_solution):
+                self.store.record_puzzle_skip()
         self._lichess_puzzle_state = {
             "id": parsed["id"],
             "board": parsed["board"],
@@ -3055,8 +3221,25 @@ class ChessGame:
             "last_move": parsed.get("last_move"),
             "last_san": None,
             "last_capture": False,
+            "last_piece": None,
+            "last_color": None,
+            "last_check": False,
+            "used_hint": False,
+            "viewed_answer": False,
+            "wrong_attempts": 0,
+            "completed_recorded": False,
         }
-        return {"ok": True, "puzzle": self._lichess_puzzle_snapshot()}
+        return {
+            "ok": True,
+            "puzzle": self._lichess_puzzle_snapshot(),
+            "stats": self.store.puzzle_stats_view(),
+            "difficulty": {
+                "requested": requested,
+                "resolved": resolved_difficulty or None,
+                "custom_rating": custom_rating,
+                "account_puzzle_rating": account_puzzle_rating,
+            },
+        }
 
     def _lichess_puzzle_move(self, payload: dict[str, Any]) -> dict[str, Any]:
         self._require_lichess()
@@ -3085,16 +3268,24 @@ class ChessGame:
         to_sq = square_name(move.to_square)
         last_move = {"from": from_sq or "", "to": to_sq or ""}
         if move.uci() != expected:
+            state["wrong_attempts"] = int(state.get("wrong_attempts", 0)) + 1
+            self.store.record_puzzle_failed_move()
             return {
                 "ok": True,
                 "puzzle": self._lichess_puzzle_snapshot(
                     wrong=True,
                     message="这一步与谜题解法不符，请再试一次。",
                 ),
+                "stats": self.store.puzzle_stats_view(),
             }
+        mover_color = "white" if board.turn else "black"
+        mover_piece = board.piece_at(move.from_square)
+        last_piece = mover_piece.symbol().lower() if mover_piece is not None else ""
+        last_color = mover_color
         last_san = board.san(move)
         last_capture = board.is_capture(move)
         board.push(move)
+        last_check = board.is_check()
         index += 1
         # Apply the forced opponent reply from the solution automatically.
         if index < len(solution):
@@ -3103,24 +3294,42 @@ class ChessGame:
             except ValueError:
                 reply = None
             if reply is not None and reply in board.legal_moves:
+                reply_color = "white" if board.turn else "black"
+                reply_piece = board.piece_at(reply.from_square)
+                last_piece = reply_piece.symbol().lower() if reply_piece is not None else ""
+                last_color = reply_color
                 last_san = board.san(reply)
                 last_capture = board.is_capture(reply)
                 board.push(reply)
+                last_check = board.is_check()
                 index += 1
                 last_move = {
                     "from": square_name(reply.from_square) or "",
                     "to": square_name(reply.to_square) or "",
                 }
+        self.store.record_puzzle_success_move()
         state["index"] = index
         state["last_move"] = last_move
         state["last_san"] = last_san
         state["last_capture"] = bool(last_capture)
+        state["last_piece"] = last_piece
+        state["last_color"] = last_color
+        state["last_check"] = bool(last_check)
         solved = index >= len(solution)
+        if solved and not state.get("completed_recorded"):
+            self.store.record_puzzle_completion(
+                state.get("rating"),
+                used_hint=bool(state.get("used_hint")),
+                viewed_answer=bool(state.get("viewed_answer")),
+                had_wrong_move=int(state.get("wrong_attempts", 0)) > 0,
+            )
+            state["completed_recorded"] = True
         return {
             "ok": True,
             "puzzle": self._lichess_puzzle_snapshot(
                 message="谜题已完成！" if solved else "",
             ),
+            "stats": self.store.puzzle_stats_view(),
         }
 
     def _lichess_puzzle_hint(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -3138,6 +3347,7 @@ class ChessGame:
             return {
                 "ok": True,
                 "hint": {"stage": stage, "solved": True, "index": index},
+                "stats": self.store.puzzle_stats_view(),
             }
         chess = require_chess()
         try:
@@ -3150,6 +3360,8 @@ class ChessGame:
         piece_type = piece.symbol().lower() if piece is not None else ""
         side = "white" if board.turn else "black"
         if stage == "piece":
+            state["used_hint"] = True
+            self.store.record_puzzle_hint()
             return {
                 "ok": True,
                 "hint": {
@@ -3160,6 +3372,7 @@ class ChessGame:
                     "index": index,
                     "solved": False,
                 },
+                "stats": self.store.puzzle_stats_view(),
             }
         temp = board.copy()
         line: list[str] = []
@@ -3176,6 +3389,8 @@ class ChessGame:
                 first_san = san
             line.append(san)
             temp.push(candidate)
+        state["viewed_answer"] = True
+        self.store.record_puzzle_answer_viewed()
         return {
             "ok": True,
             "hint": {
@@ -3190,6 +3405,7 @@ class ChessGame:
                 "index": index,
                 "solved": False,
             },
+            "stats": self.store.puzzle_stats_view(),
         }
 
     def handle(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -3242,6 +3458,8 @@ class ChessGame:
             return self._lichess_puzzle_move(payload)
         if op == "lichess_puzzle_hint":
             return self._lichess_puzzle_hint(payload)
+        if op == "lichess_puzzle_stats":
+            return self._lichess_puzzle_stats()
         raise ValueError(f"unknown profile op: {op!r}")
 
 

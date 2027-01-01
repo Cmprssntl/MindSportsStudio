@@ -32,6 +32,7 @@ import {
   PIECE_NAMES,
   reasonLabel,
   sideLabel,
+  spokenMoveAnnouncement,
   TIME_CATEGORY_LABELS,
   type SideColor,
 } from "./format";
@@ -48,6 +49,7 @@ import type {
   LichessPuzzle,
   LichessPuzzleHint,
   ProfileResponse,
+  PuzzleStats,
   SessionView,
   SseMessage,
 } from "./types";
@@ -105,14 +107,21 @@ const MOVE_ANIMATION_OPTIONS = [
   { value: 900, label: "很慢（900 毫秒）", short: "900 毫秒" },
 ];
 
-const PUZZLE_DIFFICULTY_OPTIONS: CSelectOption[] = [
-  { value: "", label: "任意难度（按账号谜题等级）", short: "任意难度" },
+const PUZZLE_DIFFICULTY_PRESETS: CSelectOption[] = [
   { value: "easiest", label: "最容易", short: "最容易" },
   { value: "easier", label: "较容易", short: "较容易" },
   { value: "normal", label: "普通", short: "普通" },
   { value: "harder", label: "较难", short: "较难" },
   { value: "hardest", label: "最难", short: "最难" },
 ];
+
+function formatAverageRating(value: number | null | undefined): string {
+  if (value === null || value === undefined) return "—";
+  const number = Number(value);
+  if (!Number.isFinite(number)) return "—";
+  const rounded = Math.round(number);
+  return Math.abs(number - rounded) < 0.05 ? String(rounded) : number.toFixed(1);
+}
 
 function defaultReminderForTime(minutes: number, increment: number): number {
   if (minutes <= 0) return 0;
@@ -297,7 +306,10 @@ export class App {
   private lichessPuzzleSelected: string | null = null;
   private lichessPuzzleHint: LichessPuzzleHint | null = null;
   private lichessPuzzleHintBusy = false;
-  private lichessPuzzleDifficulty = "";
+  private lichessPuzzleDifficulty = "recommended";
+  private lichessPuzzleCustomRating = 1500;
+  private lichessPuzzleCustomTouched = false;
+  private puzzleStats: PuzzleStats | null = null;
   private lichessAiLevel = 2;
   private lichessAiColor = "random";
 
@@ -396,6 +408,17 @@ export class App {
     this.root.addEventListener("input", (event) => {
       const target = event.target as HTMLInputElement | null;
       if (!target) return;
+      if (target.id === "puzzle-custom-rating") {
+        const parsed = Number(target.value);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          this.lichessPuzzleCustomTouched = true;
+          this.lichessPuzzleCustomRating = Math.max(
+            400,
+            Math.min(3500, Math.round(parsed)),
+          );
+        }
+        return;
+      }
       if (this.screen === "setup") this.handleSetupInput(target);
     });
 
@@ -655,6 +678,10 @@ export class App {
       this.renderSetup();
     } else if (id === "puzzle-difficulty") {
       this.lichessPuzzleDifficulty = value;
+      if (value === "custom" && !this.lichessPuzzleCustomTouched) {
+        const accountRating = this.lichessAccount?.ratings?.puzzle;
+        this.lichessPuzzleCustomRating = accountRating ?? 1500;
+      }
       if (this.screen === "lichess-puzzles") this.renderLichessPuzzles();
     }
   }
@@ -825,9 +852,9 @@ export class App {
     } else if (action === "open-lichess-puzzles") {
       await this.openLichessPuzzles();
     } else if (action === "lichess-puzzle") {
-      await this.loadLichessPuzzle(el.dataset.mode === "next" ? "next" : "daily");
+      await this.loadLichessPuzzle();
     } else if (action === "lichess-puzzle-retry") {
-      await this.loadLichessPuzzle(el.dataset.mode === "next" ? "next" : "daily");
+      await this.loadLichessPuzzle();
     } else if (action === "lichess-puzzle-hint") {
       await this.requestLichessPuzzleHint("piece");
     } else if (action === "lichess-puzzle-solution") {
@@ -2551,12 +2578,11 @@ export class App {
     if (!(await this.closeActiveGame(true))) return;
     this.screen = "lichess-puzzles";
     this.renderLichessPuzzles();
+    const tasks: Array<Promise<void>> = [this.loadPuzzleStats()];
     if (this.lichessToken && !this.lichessValid && !this.lichessTokenBusy) {
-      await this.refreshLichessStatus();
+      tasks.push(this.refreshLichessStatus());
     }
-    if (this.lichessValid && !this.lichessPuzzle) {
-      await this.loadLichessPuzzle("daily");
-    }
+    await Promise.all(tasks);
   }
 
   private lichessPuzzleHeader(): string {
@@ -2566,7 +2592,7 @@ export class App {
           <span class="brand-mark small-mark">🧩</span>
           <div>
             <h2>Lichess 谜题</h2>
-            <div class="subtitle">独立谜题页面 · 每日谜题与随机谜题</div>
+            <div class="subtitle">独立谜题页面 · 按难度匹配练习与统计</div>
           </div>
         </div>
         <div class="header-actions">
@@ -2607,10 +2633,87 @@ export class App {
     }
   }
 
+  private puzzleDifficultyOptions(): CSelectOption[] {
+    const accountRating = this.lichessAccount?.ratings?.puzzle;
+    const recommendedLabel = accountRating
+      ? `按账号等级推荐（${accountRating}）`
+      : "按账号等级推荐";
+    return [
+      {
+        value: "recommended",
+        label: recommendedLabel,
+        short: accountRating ? `账号推荐 ${accountRating}` : "账号推荐",
+      },
+      ...PUZZLE_DIFFICULTY_PRESETS,
+      { value: "custom", label: "自定义等级分", short: "自定义" },
+    ];
+  }
+
+  private puzzleStatsHtml(): string {
+    const stats = this.puzzleStats;
+    if (!stats) {
+      return `
+        <section class="panel">
+          <div class="panel-head"><h2>谜题统计</h2></div>
+          <div class="muted small">正在读取谜题统计…</div>
+        </section>
+      `;
+    }
+    const avg = (value: number | null) => formatAverageRating(value);
+    return `
+      <section class="panel">
+        <div class="panel-head">
+          <h2>谜题统计</h2>
+          <span class="muted small">本地累计数据</span>
+        </div>
+        <div class="puzzle-stats-grid">
+          <div class="puzzle-stat-card">
+            <span>成功着法总数</span>
+            <b>${stats.successful_moves}</b>
+          </div>
+          <div class="puzzle-stat-card">
+            <span>失败着法总数</span>
+            <b>${stats.failed_moves}</b>
+          </div>
+          <div class="puzzle-stat-card wide">
+            <span>完成题数</span>
+            <b>${stats.completed_count}</b>
+            <em>平均难度（等级分）：${avg(stats.completed_avg_rating)}</em>
+          </div>
+          <div class="puzzle-stat-card wide">
+            <span>成功解答数（未查看答案）</span>
+            <b>${stats.solved_without_answer_count}</b>
+            <em>平均难度（等级分）：${avg(stats.solved_without_answer_avg_rating)}</em>
+          </div>
+          <div class="puzzle-stat-card wide">
+            <span>没用提示</span>
+            <b>${stats.no_hint_count}</b>
+            <em>平均难度（等级分）：${avg(stats.no_hint_avg_rating)}</em>
+          </div>
+          <div class="puzzle-stat-card wide">
+            <span>没有错着</span>
+            <b>${stats.no_wrong_count}</b>
+            <em>平均难度（等级分）：${avg(stats.no_wrong_avg_rating)}</em>
+          </div>
+          <div class="puzzle-stat-card wide">
+            <span>完美解答（不使用提示，没有错着）</span>
+            <b>${stats.perfect_count}</b>
+            <em>平均难度（等级分）：${avg(stats.perfect_avg_rating)}</em>
+          </div>
+          <div class="puzzle-stat-card wide">
+            <span>使用提示次数 / 查看答案次数 / 跳过次数</span>
+            <b>${stats.hints_used} / ${stats.answers_viewed} / ${stats.skipped_count}</b>
+            <em>跳过：未完成题目就加载下一题</em>
+          </div>
+        </div>
+      </section>
+    `;
+  }
+
   private renderLichessPuzzles(): void {
     const puzzle = this.lichessPuzzle;
     const busy = this.lichessPuzzleBusy || !this.lichessValid;
-    let body = `<div class="muted">选择难度后点击“每日谜题”或“下一题”加载 Lichess 谜题。</div>`;
+    let body = `<div class="muted">选择难度后点击“获取谜题”开始练习。</div>`;
     if (!this.lichessValid) {
       body = `
         <div class="notice warning">
@@ -2663,7 +2766,7 @@ export class App {
         <div class="status-row">
           <div class="game-status">${
             puzzle.solved
-              ? "谜题已完成！"
+              ? "谜题已完成！点击“下一题”继续"
               : `你的回合（${escapeHtml(sideLabel(puzzle.turn))}）${checkText} · 在棋盘上走出答案`
           }</div>
           <div class="status-actions">${hintButtons}</div>
@@ -2684,6 +2787,28 @@ export class App {
         <div class="muted small">主题：${themes}</div>
       `;
     }
+    const customRatingHtml =
+      this.lichessPuzzleDifficulty === "custom"
+        ? `
+          <div class="field compact puzzle-custom-rating-field">
+            <label for="puzzle-custom-rating">自定义目标等级分</label>
+            <input
+              id="puzzle-custom-rating"
+              type="number"
+              min="400"
+              max="3500"
+              step="10"
+              value="${Number.isFinite(this.lichessPuzzleCustomRating) ? this.lichessPuzzleCustomRating : 1500}"
+            />
+            <div class="muted small">Lichess 仅提供预设难度档位，自定义等级分会按账号谜题等级分换算到最接近的档位。</div>
+          </div>
+        `
+        : "";
+    const actionLabel = this.lichessPuzzleBusy
+      ? "加载中…"
+      : puzzle
+        ? "下一题"
+        : "获取谜题";
     this.screenRoot.innerHTML = `
       <div class="page-shell">
         ${this.lichessPuzzleHeader()}
@@ -2691,26 +2816,25 @@ export class App {
           <section class="panel">
             <div class="panel-head">
               <h2>谜题</h2>
-              <span class="muted small">每日谜题与按难度匹配的随机谜题</span>
+              <span class="muted small">按难度匹配的 Lichess 谜题</span>
             </div>
             <div class="puzzle-toolbar">
               <div class="field compact puzzle-difficulty-field">
-                <label>难度（用于随机/下一题）</label>
+                <label>难度</label>
                 ${cselectHtml(
                   "puzzle-difficulty",
                   this.lichessPuzzleDifficulty,
-                  PUZZLE_DIFFICULTY_OPTIONS,
+                  this.puzzleDifficultyOptions(),
                 )}
               </div>
-              <button type="button" class="secondary small" data-app-action="lichess-puzzle" data-mode="daily" ${
+              ${customRatingHtml}
+              <button type="button" class="primary" data-app-action="lichess-puzzle" ${
                 busy ? "disabled" : ""
-              }>${this.lichessPuzzleBusy ? "加载中…" : "每日谜题"}</button>
-              <button type="button" class="primary small" data-app-action="lichess-puzzle" data-mode="next" ${
-                busy ? "disabled" : ""
-              }>下一题</button>
+              }>${actionLabel}</button>
             </div>
             ${body}
           </section>
+          ${this.puzzleStatsHtml()}
         </main>
       </div>
     `;
@@ -2750,7 +2874,20 @@ export class App {
     }
   }
 
-  private async loadLichessPuzzle(mode: "daily" | "next"): Promise<void> {
+  private async loadPuzzleStats(): Promise<void> {
+    try {
+      const result = await lichessProfile({ op: "lichess_puzzle_stats" });
+      if (result.stats && typeof result.stats === "object") {
+        this.puzzleStats = result.stats as PuzzleStats;
+      }
+    } catch {
+      // Puzzle stats are best-effort UI information.
+    } finally {
+      if (this.screen === "lichess-puzzles") this.renderLichessPuzzles();
+    }
+  }
+
+  private async loadLichessPuzzle(): Promise<void> {
     if (this.lichessPuzzleBusy) return;
     if (!this.lichessValid) {
       this.toast("请先在设置中配置并验证有效的 Lichess API Token", "warning");
@@ -2762,13 +2899,22 @@ export class App {
     this.lichessPuzzleHintBusy = false;
     if (this.screen === "lichess-puzzles") this.renderLichessPuzzles();
     try {
-      const result = await lichessProfile({
+      const payload: Record<string, unknown> = {
         op: "lichess_puzzle",
-        mode,
+        mode: "next",
         difficulty: this.lichessPuzzleDifficulty,
-      });
+      };
+      if (this.lichessPuzzleDifficulty === "custom") {
+        payload.custom_rating = this.lichessPuzzleCustomRating;
+      }
+      const result = await lichessProfile(payload);
+      if (result.stats && typeof result.stats === "object") {
+        this.puzzleStats = result.stats as PuzzleStats;
+      }
       if (result.puzzle && typeof result.puzzle === "object") {
         this.lichessPuzzle = result.puzzle as LichessPuzzle;
+        this.lichessPuzzleSelected = null;
+        this.lichessPuzzleHint = null;
         if (this.boardSoundEnabled) playBoardSound("start", true);
         if (this.moveAnnounceEnabled) {
           announceBoardMove(
@@ -2798,6 +2944,9 @@ export class App {
         id: puzzle.id,
         move: uci,
       });
+      if (result.stats && typeof result.stats === "object") {
+        this.puzzleStats = result.stats as PuzzleStats;
+      }
       if (result.puzzle && typeof result.puzzle === "object") {
         const next = result.puzzle as LichessPuzzle;
         this.lichessPuzzle = next;
@@ -2808,17 +2957,25 @@ export class App {
           this.lichessPuzzleHint = null;
           const sound = next.solved
             ? "end"
-            : next.check
+            : next.last_check
               ? "check"
               : next.last_capture
                 ? "capture"
                 : "move";
           playBoardSound(sound, this.boardSoundEnabled);
           if (this.moveAnnounceEnabled) {
+            const moveText = next.last_move
+              ? spokenMoveAnnouncement({
+                  color: next.last_color ?? otherColor(next.turn),
+                  piece: next.last_piece,
+                  from: next.last_move.from,
+                  to: next.last_move.to,
+                  capture: next.last_capture,
+                  check: next.last_check,
+                })
+              : "";
             announceBoardMove(
-              next.solved
-                ? `回答正确，${next.last_san ?? "谜题完成"}`
-                : next.last_san ?? "回答正确",
+              moveText ? `回答正确，${moveText}` : "回答正确",
               true,
             );
           }
@@ -2844,6 +3001,9 @@ export class App {
         op: "lichess_puzzle_hint",
         stage,
       });
+      if (result.stats && typeof result.stats === "object") {
+        this.puzzleStats = result.stats as PuzzleStats;
+      }
       if (result.hint && typeof result.hint === "object") {
         this.lichessPuzzleHint = result.hint as LichessPuzzleHint;
       }

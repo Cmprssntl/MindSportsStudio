@@ -71,7 +71,11 @@ class FakeLichessHandler(BaseHTTPRequestHandler):
                     "id": "testerid",
                     "username": self.__class__.account_username,
                     "title": "LM",
-                    "perfs": {"blitz": {"rating": 2100}, "rapid": {"rating": 2050}},
+                    "perfs": {
+                        "blitz": {"rating": 2100},
+                        "rapid": {"rating": 2050},
+                        "puzzle": {"rating": 1700},
+                    },
                 },
             )
             return
@@ -285,6 +289,7 @@ class LichessTests(unittest.TestCase):
         self.assertTrue(valid["valid"])
         self.assertEqual(valid["account"]["username"], "tester")
         self.assertEqual(valid["account"]["ratings"]["blitz"], 2100)
+        self.assertEqual(valid["account"]["ratings"]["puzzle"], 1700)
         self.assertEqual(load_settings()["lichess_api_token"], "good-token")
 
         # Re-reading without a provided token uses the saved token.
@@ -702,6 +707,8 @@ class LichessTests(unittest.TestCase):
             )
 
     def test_puzzle_next_supports_difficulty(self) -> None:
+        from mindsports.backend.chess import lichess
+
         self.game.handle({"op": "lichess_status", "token": "good-token"})
         loaded = self.game.handle(
             {"op": "lichess_puzzle", "mode": "next", "difficulty": "harder"}
@@ -723,6 +730,118 @@ class LichessTests(unittest.TestCase):
             if item["path"].startswith("/api/puzzle/next")
         ][-1]
         self.assertNotIn("difficulty=", request["path"])
+
+        # Account-recommended omits the difficulty parameter entirely.
+        self.game.handle(
+            {"op": "lichess_puzzle", "mode": "next", "difficulty": "recommended"}
+        )
+        request = [
+            item
+            for item in FakeLichessHandler.requests
+            if item["path"].startswith("/api/puzzle/next")
+        ][-1]
+        self.assertNotIn("difficulty=", request["path"])
+
+        # Custom target rating maps to the nearest preset relative to the
+        # account's Lichess puzzle rating (1700 in the fake account).
+        loaded = self.game.handle(
+            {
+                "op": "lichess_puzzle",
+                "mode": "next",
+                "difficulty": "custom",
+                "custom_rating": 1400,
+            }
+        )
+        self.assertEqual(loaded["difficulty"]["resolved"], "easier")
+        self.assertEqual(loaded["difficulty"]["custom_rating"], 1400)
+        self.assertEqual(loaded["difficulty"]["account_puzzle_rating"], 1700)
+        request = [
+            item
+            for item in FakeLichessHandler.requests
+            if item["path"].startswith("/api/puzzle/next")
+        ][-1]
+        self.assertIn("difficulty=easier", request["path"])
+
+        loaded = self.game.handle(
+            {
+                "op": "lichess_puzzle",
+                "mode": "next",
+                "difficulty": "custom",
+                "custom_rating": 2150,
+            }
+        )
+        self.assertEqual(loaded["difficulty"]["resolved"], "harder")
+        self.assertEqual(
+            lichess.difficulty_for_puzzle_rating(1000, 1700), "easiest"
+        )
+        self.assertEqual(
+            lichess.difficulty_for_puzzle_rating(2500, 1700), "hardest"
+        )
+
+    def test_puzzle_stats_lifecycle_and_persistence(self) -> None:
+        self.game.handle({"op": "lichess_status", "token": "good-token"})
+        stats = self.game.handle({"op": "lichess_puzzle_stats"})["stats"]
+        self.assertEqual(stats["successful_moves"], 0)
+        self.assertEqual(stats["completed_count"], 0)
+
+        # Clean solve of puzzle2 (rating 1500): perfect.
+        self.game.handle({"op": "lichess_puzzle", "mode": "next"})
+        solved = self.game.handle({"op": "lichess_puzzle_move", "move": "h5f7"})
+        stats = solved["stats"]
+        self.assertEqual(stats["successful_moves"], 1)
+        self.assertEqual(stats["failed_moves"], 0)
+        self.assertEqual(stats["completed_count"], 1)
+        self.assertEqual(stats["completed_avg_rating"], 1500)
+        self.assertEqual(stats["solved_without_answer_count"], 1)
+        self.assertEqual(stats["no_hint_count"], 1)
+        self.assertEqual(stats["no_wrong_count"], 1)
+        self.assertEqual(stats["perfect_count"], 1)
+        self.assertEqual(stats["perfect_avg_rating"], 1500)
+        self.assertEqual(stats["hints_used"], 0)
+        self.assertEqual(stats["answers_viewed"], 0)
+        self.assertEqual(stats["skipped_count"], 0)
+        self.assertEqual(solved["puzzle"]["last_piece"], "q")
+        self.assertEqual(solved["puzzle"]["last_color"], "white")
+        self.assertTrue(solved["puzzle"]["last_check"])
+
+        # Next after a completed puzzle is not a skip.
+        self.game.handle({"op": "lichess_puzzle", "mode": "next"})
+        self.assertEqual(
+            self.game.handle({"op": "lichess_puzzle_stats"})["stats"]["skipped_count"],
+            0,
+        )
+
+        # Hint + wrong move + reveal answer: counts tracked, not clean/perfect.
+        hinted = self.game.handle({"op": "lichess_puzzle_hint", "stage": "piece"})
+        self.assertEqual(hinted["stats"]["hints_used"], 1)
+        wrong = self.game.handle({"op": "lichess_puzzle_move", "move": "d2d4"})
+        self.assertEqual(wrong["stats"]["failed_moves"], 1)
+        reveal = self.game.handle(
+            {"op": "lichess_puzzle_hint", "stage": "solution"}
+        )
+        self.assertEqual(reveal["stats"]["answers_viewed"], 1)
+        finished = self.game.handle({"op": "lichess_puzzle_move", "move": "h5f7"})
+        stats = finished["stats"]
+        self.assertEqual(stats["successful_moves"], 2)
+        self.assertEqual(stats["failed_moves"], 1)
+        self.assertEqual(stats["completed_count"], 2)
+        self.assertEqual(stats["completed_avg_rating"], 1500)
+        self.assertEqual(stats["solved_without_answer_count"], 1)
+        self.assertEqual(stats["no_hint_count"], 1)
+        self.assertEqual(stats["no_wrong_count"], 1)
+        self.assertEqual(stats["perfect_count"], 1)
+
+        # Loading a new puzzle while the current one is unsolved counts a skip.
+        self.game.handle({"op": "lichess_puzzle", "mode": "next"})
+        skipped = self.game.handle({"op": "lichess_puzzle", "mode": "next"})
+        self.assertEqual(skipped["stats"]["skipped_count"], 1)
+
+        # Persisted in chess_profiles.json and reloaded by a fresh store.
+        from mindsports.backend.chess.session import ChessGame, ProfileStore
+
+        reloaded = ChessGame(ProfileStore(self.store.path))
+        persisted = reloaded.handle({"op": "lichess_puzzle_stats"})["stats"]
+        self.assertEqual(persisted, skipped["stats"])
 
 
 if __name__ == "__main__":

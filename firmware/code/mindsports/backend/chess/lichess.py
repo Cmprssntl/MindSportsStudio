@@ -38,6 +38,45 @@ LICHESS_AI_LEVEL_ESTIMATES: dict[int, int] = {
     8: 2780,
 }
 
+PUZZLE_DIFFICULTIES = ("easiest", "easier", "normal", "harder", "hardest")
+PUZZLE_DIFFICULTY_DELTAS: dict[str, int] = {
+    "easiest": -600,
+    "easier": -300,
+    "normal": 0,
+    "harder": 300,
+    "hardest": 600,
+}
+DEFAULT_PUZZLE_RATING = 1500
+
+
+def normalize_puzzle_difficulty(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    return text if text in PUZZLE_DIFFICULTIES else ""
+
+
+def difficulty_for_puzzle_rating(target_rating: Any, base_rating: Any = None) -> str:
+    """Map a desired puzzle rating to the nearest Lichess difficulty preset.
+
+    The official ``/api/puzzle/next`` endpoint only accepts the five preset
+    difficulties, which Lichess applies as rating deltas relative to the
+    player's puzzle rating. We pick the closest delta for custom targets.
+    """
+    try:
+        target = float(target_rating)
+    except (TypeError, ValueError):
+        target = float(DEFAULT_PUZZLE_RATING)
+    try:
+        base = float(base_rating)
+    except (TypeError, ValueError):
+        base = float(DEFAULT_PUZZLE_RATING)
+    target = max(400.0, min(3500.0, target))
+    base = max(400.0, min(3500.0, base))
+    delta = target - base
+    return min(
+        PUZZLE_DIFFICULTIES,
+        key=lambda key: (abs(delta - PUZZLE_DIFFICULTY_DELTAS[key]), abs(PUZZLE_DIFFICULTY_DELTAS[key])),
+    )
+
 
 def ai_level_for_rating(rating: float) -> int:
     """Pick the Lichess Stockfish level closest to the player's rating."""
@@ -299,10 +338,10 @@ class LichessClient:
         return payload if isinstance(payload, dict) else {}
 
     def next_puzzle(self, *, difficulty: str = "") -> dict[str, Any]:
-        allowed = {"easiest", "easier", "normal", "harder", "hardest"}
+        normalized = normalize_puzzle_difficulty(difficulty)
         path = "/api/puzzle/next"
-        if difficulty in allowed:
-            path += "?" + urllib.parse.urlencode({"difficulty": difficulty})
+        if normalized:
+            path += "?" + urllib.parse.urlencode({"difficulty": normalized})
         payload = self._request("GET", path)
         return payload if isinstance(payload, dict) else {}
 
@@ -313,7 +352,14 @@ def normalize_account(raw: Any) -> dict[str, Any]:
     ratings: dict[str, int] = {}
     perfs = raw.get("perfs")
     if isinstance(perfs, dict):
-        for key in ("bullet", "blitz", "rapid", "classical", "correspondence"):
+        for key in (
+            "bullet",
+            "blitz",
+            "rapid",
+            "classical",
+            "correspondence",
+            "puzzle",
+        ):
             item = perfs.get(key)
             if isinstance(item, dict) and item.get("rating") is not None:
                 try:

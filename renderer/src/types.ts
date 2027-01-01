@@ -414,7 +414,28 @@ export interface LichessPuzzle {
   last_move: { from: string; to: string } | null;
   last_san?: string | null;
   last_capture?: boolean;
+  last_piece?: string | null;
+  last_color?: "white" | "black" | null;
+  last_check?: boolean;
   check?: boolean;
+}
+
+export interface PuzzleStats {
+  successful_moves: number;
+  failed_moves: number;
+  completed_count: number;
+  completed_avg_rating: number | null;
+  solved_without_answer_count: number;
+  solved_without_answer_avg_rating: number | null;
+  no_hint_count: number;
+  no_hint_avg_rating: number | null;
+  no_wrong_count: number;
+  no_wrong_avg_rating: number | null;
+  perfect_count: number;
+  perfect_avg_rating: number | null;
+  hints_used: number;
+  answers_viewed: number;
+  skipped_count: number;
 }
 
 export interface LichessPuzzleHint {

@@ -363,6 +363,16 @@ packages from `firmware/code` (`package-dir = {"" = "firmware/code"}`).
    `stage: "solution"` returns `from`/`to`/`san`/`line` for the “查看解答”
    button). Lichess puzzle parsing prefers `puzzle.fen`/`puzzle.lastMove` and
    only falls back to PGN+`initialPly`, rejecting unsolvable payloads.
+   The puzzle page has a single button (“获取谜题” before the first load,
+   “下一题” afterwards; no daily-puzzle button), does not auto-advance on
+   completion, and supports preset / account-recommended / custom target
+   difficulty (custom ratings map to the nearest Lichess preset delta relative
+   to the account puzzle rating). Puzzle totals (successful/failed moves,
+   completed/solved-without-answer/no-hint/no-wrong/perfect counts with rating
+   averages, hints used, answers viewed, skipped count) persist in
+   `data/chess_profiles.json` (`ProfileStore.puzzle_stats`, profile op
+   `lichess_puzzle_stats`). Voice announcements speak explicit from/to squares
+   with Chinese rank numerals (`spokenMoveAnnouncement`) instead of raw SAN.
    Audio/announcements are played by the logic layer via `POST /api/audio/play`
    (see invariant 11), not browser Web Audio/SpeechSynthesis.
 5. **Renderer API:** `GET /api/health`, `GET /api/catalog`,

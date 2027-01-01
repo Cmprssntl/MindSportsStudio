@@ -40,6 +40,54 @@ export const PIECE_NAMES: Record<string, string> = {
 
 export type SideColor = "white" | "black";
 
+const SPOKEN_RANKS = ["零", "一", "二", "三", "四", "五", "六", "七", "八"];
+
+export function spokenSquare(square: string): string {
+  const file = (square[0] ?? "").toLowerCase();
+  const rank = Number(square[1]);
+  const rankText = Number.isInteger(rank)
+    ? SPOKEN_RANKS[rank] ?? String(rank)
+    : square.slice(1);
+  return `${file} ${rankText}`;
+}
+
+export interface SpokenMoveInput {
+  color: SideColor;
+  piece?: string | null;
+  from: string;
+  to: string;
+  capture?: string | boolean | null;
+  promotion?: string | null;
+  castle?: string | null;
+  check?: boolean;
+}
+
+export function spokenMoveAnnouncement(move: SpokenMoveInput): string {
+  const side = sideLabel(move.color);
+  const check = move.check ? "，将军" : "";
+  if (move.castle === "kingside") return `${side}王翼易位${check}`;
+  if (move.castle === "queenside") return `${side}后翼易位${check}`;
+  const piece = PIECE_NAMES[(move.piece ?? "p").toUpperCase()] ?? "兵";
+  const from = spokenSquare(move.from);
+  const to = spokenSquare(move.to);
+  if (move.promotion) {
+    const promoted =
+      PIECE_NAMES[move.promotion.toUpperCase()] ?? move.promotion.toUpperCase();
+    return `${side}兵从${from}走到${to}，升变为${promoted}${check}`;
+  }
+  let text = `${side}${piece}从${from}走到${to}`;
+  if (move.capture) {
+    if (typeof move.capture === "string" && /^[pnbrqkPNBRQK]$/.test(move.capture)) {
+      const capturedColor = move.capture === move.capture.toUpperCase() ? "白方" : "黑方";
+      const capturedPiece = PIECE_NAMES[move.capture.toUpperCase()] ?? "棋子";
+      text += `，吃掉${capturedColor}${capturedPiece}`;
+    } else {
+      text += "，吃子";
+    }
+  }
+  return `${text}${check}`;
+}
+
 export function escapeHtml(value: unknown): string {
   return String(value ?? "")
     .replaceAll("&", "&amp;")

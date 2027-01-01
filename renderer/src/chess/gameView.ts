@@ -6,9 +6,9 @@ import {
   formatClock,
   formatCp,
   otherColor,
-  PIECE_NAMES,
   reasonLabel,
   sideLabel,
+  spokenMoveAnnouncement,
   TIME_CATEGORY_LABELS,
   type SideColor,
 } from "../format";
@@ -45,17 +45,16 @@ export interface GameViewCallbacks {
 const FILES = ["a", "b", "c", "d", "e", "f", "g", "h"];
 
 function moveAnnouncement(move: MoveRecord): string {
-  const side = move.color === "white" ? "白方" : "黑方";
-  const check = move.check ? "，将军" : "";
-  if (move.castle === "kingside") return `${side}王翼易位${check}`;
-  if (move.castle === "queenside") return `${side}后翼易位${check}`;
-  const piece = PIECE_NAMES[(move.piece ?? "P").toUpperCase()] ?? "兵";
-  if (move.promotion) {
-    const promoted = PIECE_NAMES[move.promotion.toUpperCase()] ?? move.promotion;
-    return `${side}兵升变为${promoted}，${move.san}${check}`;
-  }
-  const action = move.capture ? `吃 ${move.san}` : `走 ${move.san}`;
-  return `${side}${piece}${action}${check}`;
+  return spokenMoveAnnouncement({
+    color: move.color,
+    piece: move.piece,
+    from: move.from,
+    to: move.to,
+    capture: move.capture,
+    promotion: move.promotion,
+    castle: move.castle,
+    check: move.check,
+  });
 }
 
 function fileIndex(square: string): number {
