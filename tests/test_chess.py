@@ -630,6 +630,101 @@ class ChessPluginTests(unittest.TestCase):
         finally:
             restored_game.close_all()
 
+    def test_staged_move_confirm_cancel_and_not_a_takeback(self) -> None:
+        session = self.game.create_session(
+            {
+                "mode": "sandbox",
+                "sandbox": {"white": {"id": "human"}, "black": {"id": "human"}},
+                "time_mode": "correspondence",
+            }
+        )
+        staged = session.apply({"type": "move", "move": "e2e4", "defer": True})
+        self.assertIn("e2e4", staged["pending_move"]["uci"])
+        self.assertEqual(staged["pending_move"]["san"], "e4")
+        self.assertEqual(staged["pending_move"]["color"], "white")
+        self.assertEqual(staged["turn"], "white")
+        self.assertEqual(staged["moves"], [])
+        self.assertEqual(staged["legal"], [])
+        self.assertIn("4P3", staged["fen"])
+        # A second move cannot be made while confirmation is pending.
+        with self.assertRaises(ValueError):
+            session.apply({"type": "move", "move": "d2d4", "defer": True})
+        cancelled = session.apply({"type": "cancel_move"})
+        self.assertIsNone(cancelled["pending_move"])
+        self.assertEqual(cancelled["moves"], [])
+        self.assertEqual(cancelled["turn"], "white")
+        self.assertIn("PPPPPPPP", cancelled["fen"])
+        self.assertEqual(cancelled["career"]["stats"]["undos"], 0)
+
+        staged = session.apply({"type": "move", "move": "e2e4", "defer": True})
+        self.assertIsNotNone(staged["pending_move"])
+        # Legacy undo while pending also cancels without counting a takeback.
+        undone = session.apply({"type": "undo"})
+        self.assertIsNone(undone["pending_move"])
+        self.assertEqual(undone["moves"], [])
+        self.assertEqual(undone["career"]["stats"]["undos"], 0)
+
+        session.apply({"type": "move", "move": "e2e4", "defer": True})
+        confirmed = session.apply({"type": "confirm_move"})
+        self.assertIsNone(confirmed["pending_move"])
+        self.assertEqual(confirmed["moves"][0]["san"], "e4")
+        self.assertEqual(confirmed["turn"], "black")
+        self.assertIn("e7e5", [move["uci"] for move in confirmed["legal"]])
+
+    def test_staged_move_keeps_clock_running_until_confirm(self) -> None:
+        session = self.game.create_session(
+            {
+                "mode": "sandbox",
+                "sandbox": {"white": {"id": "human"}, "black": {"id": "human"}},
+                "time_mode": "realtime",
+                "clock_minutes": 5,
+                "clock_increment": 2,
+            }
+        )
+        before = session.snapshot()["clock"]
+        self.assertTrue(before["running"])
+        self.assertEqual(before["turn"], "white")
+        staged = session.apply({"type": "move", "move": "e2e4", "defer": True})
+        self.assertIsNotNone(staged["pending_move"])
+        # Clock still belongs to and runs for White until the move is confirmed.
+        self.assertEqual(staged["clock"]["turn"], "white")
+        self.assertTrue(staged["clock"]["running"])
+        cancelled = session.apply({"type": "cancel_move"})
+        self.assertEqual(cancelled["clock"]["turn"], "white")
+        self.assertTrue(cancelled["clock"]["running"])
+        session.apply({"type": "move", "move": "e2e4", "defer": True})
+        confirmed = session.apply({"type": "confirm_move"})
+        self.assertEqual(confirmed["clock"]["turn"], "black")
+        self.assertTrue(confirmed["clock"]["running"])
+        # White received the increment; Black's clock is now the running one.
+        self.assertGreaterEqual(confirmed["clock"]["white_ms"], 5 * 60_000)
+        self.assertEqual(confirmed["moves"][0]["san"], "e4")
+
+    def test_confirm_required_in_correspondence_and_engine_reply_waits(self) -> None:
+        session = self.game.create_session(
+            {
+                "mode": "career",
+                "career_mode": "ranked",
+                "opponent_id": "builtin:random",
+                "player_color": "white",
+                "time_mode": "correspondence",
+            }
+        )
+        staged = session.apply({"type": "move", "move": "e2e4", "defer": True})
+        self.assertIsNotNone(staged["pending_move"])
+        time.sleep(0.15)
+        self.assertEqual(len(session.snapshot()["moves"]), 0)
+        self.assertFalse(session.snapshot()["engine_thinking"])
+        confirmed = session.apply({"type": "confirm_move"})
+        self.assertEqual(confirmed["moves"][0]["san"], "e4")
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            snap = session.snapshot()
+            if len(snap["moves"]) >= 2 and not snap["engine_thinking"]:
+                break
+            time.sleep(0.03)
+        self.assertGreaterEqual(len(session.snapshot()["moves"]), 2)
+
     def test_reset_career(self) -> None:
         session = self.game.create_session(
             {

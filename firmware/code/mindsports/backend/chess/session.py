@@ -23,6 +23,7 @@ estimating its Elo from the score.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import threading
@@ -58,6 +59,8 @@ from .engines import (
     rating_to_elo,
 )
 from .players import BuiltinEngine, BuiltinSpec
+from ..settings import load_settings, update_settings
+from . import lichess
 
 START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 TIME_MODES = ("realtime", "correspondence")
@@ -903,6 +906,7 @@ class ChessSession:
         self._side_engines: dict[str, EnginePlayer] = {}
         self._pgn = ""
         self._room_for_bot = False
+        self._pending_move: dict[str, Any] | None = None
 
         self._configure_new_game()
         if isinstance(restore, dict):
@@ -1140,6 +1144,7 @@ class ChessSession:
         else:
             self.clock.reset(minutes=0.0, increment=0.0)
             self.move_reminder = 0.0
+        self._pending_move = None
         self._move_started = time.monotonic()
         self._started_mono = time.monotonic()
         self._eval_cache.clear()
@@ -1408,6 +1413,7 @@ class ChessSession:
     # ------------------------------------------------------------------ moves
     def _apply_move_internal(self, move: Any, *, interactive: bool) -> dict[str, Any]:
         chess = require_chess()
+        self._pending_move = None
         mover_color = "white" if self.board.turn else "black"
         mover_side = mover_color == "white"
         before_fen = self.board.fen()
@@ -1507,6 +1513,7 @@ class ChessSession:
 
     def _finish_from_outcome(self, outcome: Any) -> None:
         require_chess()
+        self._pending_move = None
         self._game_over = True
         self.clock.stop()
         self._thinking = False
@@ -1546,6 +1553,7 @@ class ChessSession:
 
     def _finish_resign(self, color: str, *, engine_name: str | None = None) -> None:
         winner = "black" if color == "white" else "white"
+        self._pending_move = None
         self._game_over = True
         self.clock.stop()
         self._thinking = False
@@ -1566,6 +1574,7 @@ class ChessSession:
 
     def _finish_flag(self, color: str) -> None:
         winner = "black" if color == "white" else "white"
+        self._pending_move = None
         self._game_over = True
         self.clock.stop()
         self._thinking = False
@@ -1581,6 +1590,7 @@ class ChessSession:
         self._finalize_result(winner, "time forfeit")
 
     def _finish_draw(self, reason: str) -> None:
+        self._pending_move = None
         self._game_over = True
         self.clock.stop()
         self._thinking = False
@@ -1862,12 +1872,20 @@ class ChessSession:
                     raise ValueError("game is over")
                 if self._thinking or self._paused:
                     raise ValueError("engine is thinking or game is paused")
+                if self._pending_move is not None:
+                    raise ValueError("a staged move is awaiting confirmation")
                 color = "white" if self.board.turn else "black"
                 if self.players.get(color, {}).get("kind") != "human":
                     raise ValueError("it is not the human's turn")
                 move = self._legal_move(action)
                 self._error = ""
+                if action.get("defer") or action.get("stage") or action.get("pending"):
+                    return self._stage_move(move)
                 return self._apply_move_internal(move, interactive=True)
+            if kind in {"confirm_move", "confirm"}:
+                return self._confirm_move()
+            if kind in {"cancel_move", "cancel_move_confirm", "cancel"}:
+                return self._cancel_pending_move()
             if kind in {"resign", "resignation"}:
                 if self._game_over:
                     return self.snapshot()
@@ -1920,7 +1938,106 @@ class ChessSession:
                 return self._rematch(action)
             raise ValueError(f"unknown action type: {kind!r}")
 
+    def _stage_move(self, move: Any) -> dict[str, Any]:
+        """Apply a human move to a preview board; commit only on confirm."""
+        chess = require_chess()
+        if self._pending_move is not None:
+            raise ValueError("a staged move is awaiting confirmation")
+        preview = self.board.copy()
+        if move not in preview.legal_moves:
+            raise ValueError("illegal move")
+        mover_color = "white" if self.board.turn else "black"
+        san = preview.san(move)
+        piece = preview.piece_at(move.from_square)
+        captured = None
+        capture_square = None
+        if preview.is_capture(move):
+            target = move.to_square
+            captured_square = target
+            if preview.is_en_passant(move):
+                captured_square = target + (-8 if preview.turn else 8)
+            captured_piece = preview.piece_at(captured_square)
+            if captured_piece is not None:
+                captured = captured_piece.symbol()
+                capture_square = square_name(captured_square)
+        preview.push(move)
+        self._pending_move = {
+            "uci": move.uci(),
+            "san": san,
+            "from": square_name(move.from_square),
+            "to": square_name(move.to_square),
+            "promotion": (
+                chr(move.promotion + ord("a") - 1).lower() if move.promotion else None
+            ),
+            "color": mover_color,
+            "piece": piece.symbol().upper() if piece is not None else "P",
+            "capture": captured,
+            "capture_square": capture_square,
+            "check": preview.is_check(),
+            "move": move,
+        }
+        self._hint = None
+        self._error = ""
+        return self.snapshot()
+
+    def _confirm_move(self) -> dict[str, Any]:
+        if self._pending_move is None:
+            return self.snapshot()
+        if self._game_over:
+            raise ValueError("game is over")
+        if self._thinking or self._paused:
+            raise ValueError("engine is thinking or game is paused")
+        pending = self._pending_move
+        move = pending.get("move")
+        flagged = self.clock.flagged()
+        if flagged:
+            self._pending_move = None
+            self._finish_flag(flagged)
+            return self.snapshot()
+        self._pending_move = None
+        if move is None or move not in self.board.legal_moves:
+            raise ValueError("staged move is no longer legal")
+        self._error = ""
+        return self._apply_move_internal(move, interactive=True)
+
+    def _cancel_pending_move(self) -> dict[str, Any]:
+        if self._pending_move is not None:
+            self._pending_move = None
+            self._error = ""
+        return self.snapshot()
+
+    def _preview_board(self) -> Any:
+        if self._pending_move is None:
+            return self.board
+        move = self._pending_move.get("move")
+        if move is None or move not in self.board.legal_moves:
+            self._pending_move = None
+            return self.board
+        preview = self.board.copy()
+        preview.push(move)
+        return preview
+
+    def pending_move_snapshot(self) -> dict[str, Any] | None:
+        pending = self._pending_move
+        if pending is None:
+            return None
+        return {
+            "uci": pending["uci"],
+            "san": pending["san"],
+            "from": pending["from"],
+            "to": pending["to"],
+            "promotion": pending.get("promotion"),
+            "color": pending["color"],
+            "piece": pending.get("piece"),
+            "capture": pending.get("capture"),
+            "capture_square": pending.get("capture_square"),
+            "check": bool(pending.get("check", False)),
+        }
+
     def _undo(self, action: dict[str, Any]) -> dict[str, Any]:
+        if self._pending_move is not None:
+            # Cancelling an unconfirmed move is not a takeback.
+            return self._cancel_pending_move()
         if self._game_over or self._thinking or self._paused or not self.board.move_stack:
             return self.snapshot()
         self._generation += 1
@@ -2107,6 +2224,7 @@ class ChessSession:
             self._eval_cache.clear()
             self._error = ""
             self._last_result = None
+            self._pending_move = None
             self._reminder_warned = False
             self._pgn = ""
             self._undos = 0
@@ -2269,11 +2387,13 @@ class ChessSession:
 
     def snapshot(self) -> dict[str, Any]:
         require_chess()
-        in_check = self.board.is_check()
+        preview = self._preview_board()
+        pending = self._pending_move is not None
+        in_check = preview.is_check()
         turn = "white" if self.board.turn else "black"
         legal = (
             []
-            if self._game_over or self._thinking
+            if self._game_over or self._thinking or pending
             else legal_move_list(self.board)
         ) if (self.players.get(turn, {}).get("kind") == "human") else []
         engine_turn = self._is_engine_turn()
@@ -2283,6 +2403,7 @@ class ChessSession:
                 not self._game_over
                 and not self._thinking
                 and not self._paused
+                and not pending
                 and side_for_turn.get("kind") == "human"
             )
         else:
@@ -2291,16 +2412,18 @@ class ChessSession:
                 not self._game_over
                 and not self._thinking
                 and not self._paused
+                and not pending
                 and side_for_turn.get("kind") == "human"
             )
         return {
             "session_id": self.session_id,
-            "fen": self.board.fen(),
+            "fen": preview.fen(),
             "start_fen": self.start_fen,
             "turn": turn,
             "check": in_check,
-            "pieces": board_to_snapshot(self.board),
+            "pieces": board_to_snapshot(preview),
             "legal": legal,
+            "pending_move": self.pending_move_snapshot(),
             "status": self.status_label(),
             "in_check": in_check,
             "moves": [
@@ -2329,8 +2452,8 @@ class ChessSession:
             "hint": self._hint,
             "analysis": self._analysis,
             "flipped": self._flipped,
-            "captured": self.captured_pieces(),
-            "kings": kings(self.board),
+            "captured": self.captured_pieces(preview),
+            "kings": kings(preview),
             "mode": self.mode,
             "career_mode": self.career_mode if self.mode == "career" else None,
             "players": self.players,
@@ -2375,10 +2498,10 @@ class ChessSession:
             },
         }
 
-    def captured_pieces(self) -> dict[str, list[str]]:
+    def captured_pieces(self, board: Any | None = None) -> dict[str, list[str]]:
         chess = require_chess()
         starting = chess.Board(self.start_fen)
-        current = self.board
+        current = board if board is not None else self.board
         missing_white: list[str] = []
         missing_black: list[str] = []
         for piece_type, letter in (
@@ -2411,6 +2534,11 @@ class ChessSession:
         turn = "white" if self.board.turn else "black"
         if self._game_over and self._result_text:
             return self._result_text
+        if self._pending_move is not None:
+            color = str(self._pending_move.get("color") or turn)
+            if self.clock.enabled:
+                return f"{color.capitalize()} · move staged, confirm to stop clock"
+            return f"{color.capitalize()} · move staged, confirm to complete"
         if self._thinking:
             engine = self.side_engines.get(turn)
             name = engine.name if engine is not None else "Engine"
@@ -2446,6 +2574,8 @@ class ChessGame:
         self._sessions: dict[str, ChessSession] = {}
         self._lock = threading.RLock()
         self._on_event: Callable[[str, Any], None] | None = None
+        self._lichess_puzzle_state: dict[str, Any] | None = None
+        self._lichess_auth_cache: tuple[str, float, dict[str, Any]] | None = None
         self._restore_active_career()
 
     def set_event_sink(self, callback: Callable[[str, Any], None] | None) -> None:
@@ -2673,6 +2803,286 @@ class ChessGame:
         }
 
 
+    # ------------------------------------------------------------- lichess
+    def _lichess_token(self) -> str:
+        settings = load_settings()
+        token = str(settings.get("lichess_api_token") or "").strip()
+        if not token:
+            token = os.environ.get("MINDSPORTS_LICHESS_TOKEN", "").strip()
+        return token
+
+    def _lichess_validate(self, token: str, *, force: bool = False) -> tuple[lichess.LichessClient, dict[str, Any]]:
+        token = str(token or "").strip()
+        if not token:
+            raise ValueError("请先在设置中配置 Lichess API Token")
+        now = time.monotonic()
+        cache = self._lichess_auth_cache
+        if (
+            not force
+            and cache is not None
+            and cache[0] == token
+            and now - cache[1] < 120.0
+        ):
+            return lichess.LichessClient(token), cache[2]
+        client = lichess.LichessClient(token)
+        account = client.account()
+        self._lichess_auth_cache = (token, now, account)
+        return client, account
+
+    def _require_lichess(self) -> tuple[lichess.LichessClient, dict[str, Any]]:
+        return self._lichess_validate(self._lichess_token())
+
+    def _lichess_status(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if "token" in payload:
+            token = str(payload.get("token") or "").strip()
+            if not token:
+                update_settings({"lichess_api_token": ""})
+                self._lichess_auth_cache = None
+                return {
+                    "ok": True,
+                    "valid": False,
+                    "token_configured": False,
+                    "account": None,
+                    "error": None,
+                }
+            try:
+                client = lichess.LichessClient(token)
+                account = client.account()
+            except lichess.LichessError as exc:
+                return {
+                    "ok": False,
+                    "valid": False,
+                    "token_configured": bool(self._lichess_token()),
+                    "account": None,
+                    "error": str(exc),
+                }
+            update_settings({"lichess_api_token": token})
+            self._lichess_auth_cache = (token, time.monotonic(), account)
+            return {
+                "ok": True,
+                "valid": True,
+                "token_configured": True,
+                "account": lichess.normalize_account(account),
+                "error": None,
+            }
+        token = self._lichess_token()
+        if not token:
+            return {
+                "ok": True,
+                "valid": False,
+                "token_configured": False,
+                "account": None,
+                "error": None,
+            }
+        try:
+            _, account = self._lichess_validate(token)
+        except lichess.LichessError as exc:
+            return {
+                "ok": False,
+                "valid": False,
+                "token_configured": True,
+                "account": None,
+                "error": str(exc),
+            }
+        except ValueError as exc:
+            return {
+                "ok": False,
+                "valid": False,
+                "token_configured": True,
+                "account": None,
+                "error": str(exc),
+            }
+        return {
+            "ok": True,
+            "valid": True,
+            "token_configured": True,
+            "account": lichess.normalize_account(account),
+            "error": None,
+        }
+
+    def _lichess_games(self) -> dict[str, Any]:
+        client, account = self._require_lichess()
+        raw = client.playing()
+        games_raw = raw.get("games") if isinstance(raw, dict) else []
+        games = [
+            lichess.normalize_game(item)
+            for item in (games_raw if isinstance(games_raw, list) else [])
+            if isinstance(item, dict)
+        ]
+        return {
+            "ok": True,
+            "account": lichess.normalize_account(account),
+            "now": raw.get("nowInSeconds") if isinstance(raw, dict) else None,
+            "games": games,
+        }
+
+    def _lichess_challenge_ai(self, payload: dict[str, Any]) -> dict[str, Any]:
+        client, account = self._require_lichess()
+        level = max(1, min(8, int(payload.get("level") or 2)))
+        minutes = max(0.25, min(60.0, float(payload.get("minutes") or 5.0)))
+        increment = max(0.0, min(60.0, float(payload.get("increment") or 0.0)))
+        color = str(payload.get("color") or "random").lower()
+        if color not in {"white", "black", "random"}:
+            color = "random"
+        challenge = client.challenge_ai(
+            level=level, minutes=minutes, increment=increment, color=color
+        )
+        games: list[dict[str, Any]] = []
+        try:
+            raw = client.playing()
+            games_raw = raw.get("games") if isinstance(raw, dict) else []
+            games = [
+                lichess.normalize_game(item)
+                for item in (games_raw if isinstance(games_raw, list) else [])
+                if isinstance(item, dict)
+            ]
+        except lichess.LichessError:
+            games = []
+        return {
+            "ok": True,
+            "account": lichess.normalize_account(account),
+            "challenge": {
+                "id": str(challenge.get("id") or ""),
+                "url": challenge.get("url"),
+                "status": challenge.get("status"),
+                "color": challenge.get("color"),
+            }
+            if isinstance(challenge, dict)
+            else {},
+            "games": games,
+        }
+
+    def _lichess_move(self, payload: dict[str, Any]) -> dict[str, Any]:
+        client, _ = self._require_lichess()
+        game_id = str(payload.get("game_id") or payload.get("id") or "").strip()
+        move = str(payload.get("move") or payload.get("uci") or "").strip().lower()
+        if not move and payload.get("from") and payload.get("to"):
+            move = f"{payload['from']}{payload['to']}{payload.get('promotion') or ''}".lower()
+        if not game_id:
+            raise ValueError("missing Lichess game id")
+        if not move:
+            raise ValueError("missing Lichess move")
+        result = client.make_move(game_id, move)
+        return {"ok": bool(result.get("ok", True)) if isinstance(result, dict) else True, "game_id": game_id, "move": move}
+
+    def _lichess_resign(self, payload: dict[str, Any]) -> dict[str, Any]:
+        client, _ = self._require_lichess()
+        game_id = str(payload.get("game_id") or payload.get("id") or "").strip()
+        if not game_id:
+            raise ValueError("missing Lichess game id")
+        result = client.resign(game_id)
+        return {"ok": bool(result.get("ok", True)) if isinstance(result, dict) else True, "game_id": game_id}
+
+    def _lichess_puzzle_snapshot(
+        self,
+        *,
+        wrong: bool = False,
+        message: str = "",
+        last_move: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        state = self._lichess_puzzle_state
+        if state is None:
+            raise ValueError("no active Lichess puzzle")
+        board = state["board"]
+        solution = state["solution"]
+        index = int(state["index"])
+        solved = index >= len(solution)
+        turn = "white" if board.turn else "black"
+        return {
+            "id": state["id"],
+            "fen": board.fen(),
+            "turn": turn,
+            "pieces": board_to_snapshot(board),
+            "legal": [] if solved else legal_move_list(board),
+            "rating": state.get("rating"),
+            "themes": list(state.get("themes") or []),
+            "plays": state.get("plays"),
+            "game_id": state.get("game_id"),
+            "solution_length": len(solution),
+            "index": index,
+            "solved": solved,
+            "wrong": wrong,
+            "message": message,
+            "last_move": last_move,
+        }
+
+    def _lichess_puzzle(self, payload: dict[str, Any]) -> dict[str, Any]:
+        client, _ = self._require_lichess()
+        mode = str(payload.get("mode") or "daily").lower()
+        raw = client.daily_puzzle() if mode == "daily" else client.next_puzzle()
+        parsed = lichess.parse_puzzle(raw)
+        self._lichess_puzzle_state = {
+            "id": parsed["id"],
+            "board": parsed["board"],
+            "solution": parsed["solution"],
+            "index": 0,
+            "rating": parsed.get("rating"),
+            "themes": parsed.get("themes"),
+            "plays": parsed.get("plays"),
+            "game_id": parsed.get("game_id"),
+        }
+        return {"ok": True, "puzzle": self._lichess_puzzle_snapshot()}
+
+    def _lichess_puzzle_move(self, payload: dict[str, Any]) -> dict[str, Any]:
+        self._require_lichess()
+        state = self._lichess_puzzle_state
+        if state is None:
+            raise ValueError("no active Lichess puzzle")
+        chess = require_chess()
+        raw = payload.get("move") or payload.get("uci")
+        if raw is None and payload.get("from") and payload.get("to"):
+            raw = f"{payload['from']}{payload['to']}{payload.get('promotion') or ''}"
+        if not isinstance(raw, str) or not raw.strip():
+            raise ValueError("missing puzzle move")
+        try:
+            move = chess.Move.from_uci(raw.strip().lower())
+        except ValueError as exc:
+            raise ValueError(f"illegal puzzle move: {raw}") from exc
+        board = state["board"]
+        solution = state["solution"]
+        index = int(state["index"])
+        if index >= len(solution):
+            return {"ok": True, "puzzle": self._lichess_puzzle_snapshot()}
+        if move not in board.legal_moves:
+            raise ValueError(f"illegal puzzle move: {raw}")
+        expected = solution[index]
+        from_sq = square_name(move.from_square)
+        to_sq = square_name(move.to_square)
+        last_move = {"from": from_sq or "", "to": to_sq or ""}
+        if move.uci() != expected:
+            return {
+                "ok": True,
+                "puzzle": self._lichess_puzzle_snapshot(
+                    wrong=True,
+                    message="这一步与谜题解法不符，请再试一次。",
+                    last_move=None,
+                ),
+            }
+        board.push(move)
+        index += 1
+        # Apply the forced opponent reply from the solution automatically.
+        if index < len(solution):
+            try:
+                reply = chess.Move.from_uci(str(solution[index]))
+            except ValueError:
+                reply = None
+            if reply is not None and reply in board.legal_moves:
+                board.push(reply)
+                index += 1
+                last_move = {
+                    "from": square_name(reply.from_square) or "",
+                    "to": square_name(reply.to_square) or "",
+                }
+        state["index"] = index
+        solved = index >= len(solution)
+        return {
+            "ok": True,
+            "puzzle": self._lichess_puzzle_snapshot(
+                message="谜题已完成！" if solved else "",
+                last_move=last_move,
+            ),
+        }
+
     def handle(self, payload: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(payload, dict):
             raise ValueError("payload must be an object")
@@ -2707,6 +3117,20 @@ class ChessGame:
             return {**self.options(), **result}
         if op == "history":
             return {"ok": True, "history": self.store.history_view()}
+        if op == "lichess_status":
+            return self._lichess_status(payload)
+        if op == "lichess_games":
+            return self._lichess_games()
+        if op == "lichess_challenge_ai":
+            return self._lichess_challenge_ai(payload)
+        if op == "lichess_move":
+            return self._lichess_move(payload)
+        if op == "lichess_resign":
+            return self._lichess_resign(payload)
+        if op == "lichess_puzzle":
+            return self._lichess_puzzle(payload)
+        if op == "lichess_puzzle_move":
+            return self._lichess_puzzle_move(payload)
         raise ValueError(f"unknown profile op: {op!r}")
 
 

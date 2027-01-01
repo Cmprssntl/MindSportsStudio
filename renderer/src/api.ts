@@ -42,6 +42,8 @@ export interface AppSettings {
   ui_scale?: number;
   animation_ms?: number;
   auto_check_update?: boolean;
+  auto_confirm_move?: boolean;
+  lichess_api_token?: string;
   [key: string]: unknown;
 }
 
@@ -54,6 +56,9 @@ export const getChessOptions = () => api<ChessOptions>("/api/games/chess/options
 
 export const chessProfile = (body: Record<string, unknown>) =>
   postJson<ProfileResponse>("/api/games/chess/profiles", body);
+
+export const lichessProfile = (body: Record<string, unknown>) =>
+  postJson<Record<string, unknown>>("/api/games/chess/profiles", body);
 
 export const createChessSession = (config: Record<string, unknown>) =>
   postJson<SessionView>("/api/games/chess/sessions", config);

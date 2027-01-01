@@ -1,0 +1,324 @@
+from __future__ import annotations
+
+import os as _os
+import sys as _sys
+from pathlib import Path as _Path
+
+_ROOT = _Path(__file__).resolve().parents[1]
+_PROGRAM = _ROOT / "firmware" / "code"
+for _path in (_ROOT, _PROGRAM):
+    if str(_path) not in _sys.path:
+        _sys.path.insert(0, str(_path))
+_pythonpath = _os.environ.get("PYTHONPATH", "")
+if str(_PROGRAM) not in _pythonpath.split(_os.pathsep):
+    _os.environ["PYTHONPATH"] = str(_PROGRAM) + (
+        _os.pathsep + _pythonpath if _pythonpath else ""
+    )
+
+import json
+import os
+import tempfile
+import threading
+import unittest
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from mindsports.backend.settings import load_settings, save_settings
+
+PUZZLE_PGN = "1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0"
+
+
+class FakeLichessHandler(BaseHTTPRequestHandler):
+    requests: list[dict] = []
+    valid_token = "good-token"
+    account_username = "tester"
+
+    def log_message(self, format: str, *args) -> None:  # noqa: A002
+        pass
+
+    def _send(self, status: int, payload: object) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _authorized(self) -> bool:
+        return self.headers.get("Authorization") == f"Bearer {self.valid_token}"
+
+    def _record(self, body: str = "") -> None:
+        self.__class__.requests.append(
+            {
+                "method": self.command,
+                "path": self.path,
+                "auth": self.headers.get("Authorization"),
+                "body": body,
+            }
+        )
+
+    def do_GET(self) -> None:  # noqa: N802
+        self._record()
+        if not self._authorized():
+            self._send(401, {"error": "No such token"})
+            return
+        if self.path == "/api/account":
+            self._send(
+                200,
+                {
+                    "id": "testerid",
+                    "username": self.__class__.account_username,
+                    "title": "LM",
+                    "perfs": {"blitz": {"rating": 2100}, "rapid": {"rating": 2050}},
+                },
+            )
+            return
+        if self.path == "/api/account/playing":
+            self._send(
+                200,
+                {
+                    "nowInSeconds": 1000,
+                    "games": [
+                        {
+                            "gameId": "abc123",
+                            "color": "white",
+                            "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                            "isMyTurn": True,
+                            "lastMove": "e2e4",
+                            "opponent": {"id": "bot", "name": "Stockfish", "rating": 1800},
+                            "speed": "blitz",
+                            "rated": False,
+                            "variant": {"key": "standard"},
+                        }
+                    ],
+                },
+            )
+            return
+        if self.path == "/api/puzzle/daily":
+            self._send(
+                200,
+                {
+                    "game": {"id": "puzzlegame", "pgn": PUZZLE_PGN},
+                    "puzzle": {
+                        "id": "puzzle1",
+                        "rating": 1234,
+                        "plays": 42,
+                        "initialPly": 6,
+                        "themes": ["mateIn1", "backRankMate"],
+                        "solution": ["h5f7"],
+                    },
+                },
+            )
+            return
+        if self.path == "/api/puzzle/next":
+            self._send(
+                200,
+                {
+                    "game": {"id": "puzzlegame2", "pgn": PUZZLE_PGN},
+                    "puzzle": {
+                        "id": "puzzle2",
+                        "rating": 1500,
+                        "plays": 7,
+                        "initialPly": 6,
+                        "themes": ["mateIn1"],
+                        "solution": ["h5f7"],
+                    },
+                },
+            )
+            return
+        self._send(404, {"error": "not found"})
+
+    def do_POST(self) -> None:  # noqa: N802
+        length = int(self.headers.get("Content-Length") or "0")
+        body = self.rfile.read(length).decode("utf-8") if length else ""
+        self._record(body)
+        if not self._authorized():
+            self._send(401, {"error": "No such token"})
+            return
+        if self.path == "/api/challenge/ai":
+            self._send(
+                200,
+                {
+                    "id": "newgame1",
+                    "url": "https://lichess.org/newgame1",
+                    "status": "created",
+                    "color": "white",
+                },
+            )
+            return
+        if self.path.startswith("/api/board/game/") and "/move/" in self.path:
+            self._send(200, {"ok": True})
+            return
+        if self.path.startswith("/api/board/game/") and self.path.endswith("/resign"):
+            self._send(200, {"ok": True})
+            return
+        self._send(404, {"error": "not found"})
+
+
+class LichessTests(unittest.TestCase):
+    def setUp(self) -> None:
+        try:
+            from mindsports.backend.chess.session import ChessGame, ProfileStore
+        except Exception as exc:  # pragma: no cover
+            self.skipTest(f"chess backend unavailable: {exc}")
+        self._old_analysis = os.environ.get("MINDSPORTS_DISABLE_ANALYSIS")
+        os.environ["MINDSPORTS_DISABLE_ANALYSIS"] = "1"
+        self.addCleanup(self._restore_env, "MINDSPORTS_DISABLE_ANALYSIS", self._old_analysis)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.data_dir = Path(self.tmp.name) / "data"
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self._old_data = os.environ.get("MINDSPORTS_DATA_DIR")
+        os.environ["MINDSPORTS_DATA_DIR"] = str(self.data_dir)
+        self.addCleanup(self._restore_env, "MINDSPORTS_DATA_DIR", self._old_data)
+        self._old_token = os.environ.pop("MINDSPORTS_LICHESS_TOKEN", None)
+        self.addCleanup(self._restore_env, "MINDSPORTS_LICHESS_TOKEN", self._old_token)
+        FakeLichessHandler.requests = []
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), FakeLichessHandler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self._old_api = os.environ.get("MINDSPORTS_LICHESS_API_URL")
+        os.environ["MINDSPORTS_LICHESS_API_URL"] = (
+            f"http://127.0.0.1:{self.server.server_address[1]}"
+        )
+        self.addCleanup(self._restore_env, "MINDSPORTS_LICHESS_API_URL", self._old_api)
+        self.store = ProfileStore(Path(self.tmp.name) / "chess_profiles.json")
+        self.game = ChessGame(self.store)
+        self.addCleanup(self.game.close_all)
+
+    def _restore_env(self, key: str, value: str | None) -> None:
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
+
+    def test_status_requires_valid_token_and_saves_only_valid(self) -> None:
+        status = self.game.handle({"op": "lichess_status"})
+        self.assertFalse(status["valid"])
+        self.assertFalse(status["token_configured"])
+        with self.assertRaises(ValueError):
+            self.game.handle({"op": "lichess_games"})
+
+        invalid = self.game.handle(
+            {"op": "lichess_status", "token": "bad-token"}
+        )
+        self.assertFalse(invalid["valid"])
+        self.assertFalse(invalid["ok"])
+        self.assertTrue(invalid["error"])
+        self.assertEqual(load_settings().get("lichess_api_token", ""), "")
+        with self.assertRaises(Exception):
+            self.game.handle({"op": "lichess_games"})
+
+        valid = self.game.handle(
+            {"op": "lichess_status", "token": "good-token"}
+        )
+        self.assertTrue(valid["ok"])
+        self.assertTrue(valid["valid"])
+        self.assertEqual(valid["account"]["username"], "tester")
+        self.assertEqual(valid["account"]["ratings"]["blitz"], 2100)
+        self.assertEqual(load_settings()["lichess_api_token"], "good-token")
+
+        # Re-reading without a provided token uses the saved token.
+        again = self.game.handle({"op": "lichess_status"})
+        self.assertTrue(again["valid"])
+        self.assertEqual(again["account"]["username"], "tester")
+
+        cleared = self.game.handle({"op": "lichess_status", "token": ""})
+        self.assertTrue(cleared["ok"])
+        self.assertFalse(cleared["valid"])
+        self.assertEqual(load_settings().get("lichess_api_token", ""), "")
+
+    def test_games_challenge_move_resign(self) -> None:
+        self.game.handle({"op": "lichess_status", "token": "good-token"})
+        listed = self.game.handle({"op": "lichess_games"})
+        self.assertTrue(listed["ok"])
+        self.assertEqual(listed["account"]["username"], "tester")
+        self.assertEqual(len(listed["games"]), 1)
+        game = listed["games"][0]
+        self.assertEqual(game["id"], "abc123")
+        self.assertEqual(game["color"], "white")
+        self.assertEqual(game["opponent"]["name"], "Stockfish")
+        self.assertEqual(game["last_move"], {"from": "e2", "to": "e4"})
+        self.assertTrue(game["is_my_turn"])
+        self.assertTrue(any(move["uci"] == "e2e4" for move in game["legal"]))
+        self.assertEqual(len(game["pieces"]), 32)
+
+        challenged = self.game.handle(
+            {
+                "op": "lichess_challenge_ai",
+                "level": 3,
+                "minutes": 5,
+                "increment": 2,
+                "color": "black",
+            }
+        )
+        self.assertTrue(challenged["ok"])
+        self.assertEqual(challenged["challenge"]["id"], "newgame1")
+        challenge_request = next(
+            item for item in FakeLichessHandler.requests if item["path"] == "/api/challenge/ai"
+        )
+        form = urllib.parse.parse_qs(challenge_request["body"])
+        self.assertEqual(form["level"], ["3"])
+        self.assertEqual(form["clock.limit"], ["300"])
+        self.assertEqual(form["clock.increment"], ["2"])
+        self.assertEqual(form["color"], ["black"])
+
+        moved = self.game.handle(
+            {"op": "lichess_move", "game_id": "abc123", "move": "e2e4"}
+        )
+        self.assertTrue(moved["ok"])
+        self.assertTrue(
+            any(
+                item["path"] == "/api/board/game/abc123/move/e2e4"
+                for item in FakeLichessHandler.requests
+            )
+        )
+        resigned = self.game.handle({"op": "lichess_resign", "game_id": "abc123"})
+        self.assertTrue(resigned["ok"])
+        self.assertTrue(
+            any(
+                item["path"] == "/api/board/game/abc123/resign"
+                for item in FakeLichessHandler.requests
+            )
+        )
+
+    def test_puzzle_daily_move_wrong_then_solved_and_next(self) -> None:
+        self.game.handle({"op": "lichess_status", "token": "good-token"})
+        started = self.game.handle({"op": "lichess_puzzle", "mode": "daily"})
+        puzzle = started["puzzle"]
+        self.assertEqual(puzzle["id"], "puzzle1")
+        self.assertEqual(puzzle["rating"], 1234)
+        self.assertEqual(puzzle["themes"], ["mateIn1", "backRankMate"])
+        self.assertEqual(puzzle["solution_length"], 1)
+        self.assertFalse(puzzle["solved"])
+        self.assertIn("white", puzzle["turn"])
+        self.assertTrue(any(move["uci"] == "h5f7" for move in puzzle["legal"]))
+        # The solution must not be exposed in the response.
+        self.assertNotIn("solution", puzzle)
+
+        wrong = self.game.handle(
+            {"op": "lichess_puzzle_move", "move": "d2d4"}
+        )["puzzle"]
+        self.assertTrue(wrong["wrong"])
+        self.assertFalse(wrong["solved"])
+        self.assertEqual(wrong["index"], 0)
+
+        solved = self.game.handle(
+            {"op": "lichess_puzzle_move", "move": "h5f7"}
+        )["puzzle"]
+        self.assertTrue(solved["solved"])
+        self.assertFalse(solved["wrong"])
+        self.assertEqual(solved["index"], 1)
+        self.assertEqual(solved["legal"], [])
+
+        next_puzzle = self.game.handle({"op": "lichess_puzzle", "mode": "next"})[
+            "puzzle"
+        ]
+        self.assertEqual(next_puzzle["id"], "puzzle2")
+
+
+if __name__ == "__main__":
+    unittest.main()

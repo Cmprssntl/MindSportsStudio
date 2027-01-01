@@ -1,0 +1,273 @@
+"""Optional Lichess API client (stdlib HTTP) and data normalisers.
+
+The token is provided by the user through the settings file and is only used
+for the official Lichess REST API:
+    https://lichess.org/api
+
+This module has no UI/transport code; ``ChessGame.handle`` exposes the
+operations through the existing profile endpoint.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any
+
+from . import board_to_snapshot, legal_move_list, require_chess
+
+DEFAULT_API_BASE = "https://lichess.org"
+USER_AGENT = "MindSportsStudio-Lichess/1.0"
+
+
+class LichessError(RuntimeError):
+    """A Lichess API / token / payload error."""
+
+    def __init__(self, message: str, *, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def api_base() -> str:
+    override = os.environ.get("MINDSPORTS_LICHESS_API_URL", "").strip()
+    return (override or DEFAULT_API_BASE).rstrip("/")
+
+
+class LichessClient:
+    def __init__(
+        self,
+        token: str,
+        *,
+        base_url: str | None = None,
+        timeout: float = 12.0,
+    ) -> None:
+        self.token = str(token or "").strip()
+        self.base_url = (base_url or api_base()).rstrip("/")
+        self.timeout = float(timeout)
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        form: dict[str, Any] | None = None,
+        body: dict[str, Any] | None = None,
+    ) -> Any:
+        url = f"{self.base_url}{path}"
+        headers = {
+            "Authorization": f"Bearer {self.token}",
+            "Accept": "application/json",
+            "User-Agent": USER_AGENT,
+        }
+        data: bytes | None = None
+        if form is not None:
+            data = urllib.parse.urlencode(
+                {str(key): str(value) for key, value in form.items()}
+            ).encode("utf-8")
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        elif body is not None:
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(url, data=data, method=method, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                raw = response.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            raw = ""
+            try:
+                raw = exc.read().decode("utf-8", errors="replace")
+            except OSError:
+                pass
+            message = ""
+            try:
+                payload = json.loads(raw) if raw else None
+                if isinstance(payload, dict):
+                    message = str(payload.get("error") or payload.get("message") or "")
+            except ValueError:
+                message = raw.strip()
+            if exc.code in {401, 403}:
+                raise LichessError(
+                    "Lichess API Token 无效、已过期或权限不足", status=exc.code
+                ) from exc
+            raise LichessError(
+                message or f"Lichess API 请求失败（HTTP {exc.code}）",
+                status=exc.code,
+            ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise LichessError(f"无法连接 Lichess API：{exc}") from exc
+        if not raw.strip():
+            return {}
+        try:
+            return json.loads(raw)
+        except ValueError as exc:
+            raise LichessError("Lichess API 返回了无效的 JSON") from exc
+
+    def account(self) -> dict[str, Any]:
+        payload = self._request("GET", "/api/account")
+        if not isinstance(payload, dict) or not payload.get("id"):
+            raise LichessError("Lichess API Token 无效：无法读取账号信息")
+        return payload
+
+    def playing(self) -> dict[str, Any]:
+        payload = self._request("GET", "/api/account/playing")
+        return payload if isinstance(payload, dict) else {}
+
+    def challenge_ai(
+        self,
+        *,
+        level: int = 2,
+        minutes: float = 5.0,
+        increment: float = 0.0,
+        color: str = "random",
+    ) -> dict[str, Any]:
+        form = {
+            "level": max(1, min(8, int(level))),
+            "clock.limit": max(1, int(round(float(minutes) * 60))),
+            "clock.increment": max(0, int(round(float(increment)))),
+            "color": color if color in {"white", "black", "random"} else "random",
+            "variant": "standard",
+        }
+        payload = self._request("POST", "/api/challenge/ai", form=form)
+        if isinstance(payload, dict) and payload.get("error"):
+            raise LichessError(str(payload["error"]))
+        return payload if isinstance(payload, dict) else {}
+
+    def make_move(self, game_id: str, move: str) -> dict[str, Any]:
+        gid = urllib.parse.quote(str(game_id), safe="")
+        uci = urllib.parse.quote(str(move), safe="")
+        payload = self._request("POST", f"/api/board/game/{gid}/move/{uci}")
+        if isinstance(payload, dict) and payload.get("error"):
+            raise LichessError(str(payload["error"]))
+        return payload if isinstance(payload, dict) else {"ok": True}
+
+    def resign(self, game_id: str) -> dict[str, Any]:
+        gid = urllib.parse.quote(str(game_id), safe="")
+        payload = self._request("POST", f"/api/board/game/{gid}/resign")
+        if isinstance(payload, dict) and payload.get("error"):
+            raise LichessError(str(payload["error"]))
+        return payload if isinstance(payload, dict) else {"ok": True}
+
+    def daily_puzzle(self) -> dict[str, Any]:
+        payload = self._request("GET", "/api/puzzle/daily")
+        return payload if isinstance(payload, dict) else {}
+
+    def next_puzzle(self) -> dict[str, Any]:
+        payload = self._request("GET", "/api/puzzle/next")
+        return payload if isinstance(payload, dict) else {}
+
+
+def normalize_account(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        return {}
+    ratings: dict[str, int] = {}
+    perfs = raw.get("perfs")
+    if isinstance(perfs, dict):
+        for key in ("bullet", "blitz", "rapid", "classical", "correspondence"):
+            item = perfs.get(key)
+            if isinstance(item, dict) and item.get("rating") is not None:
+                try:
+                    ratings[key] = int(item["rating"])
+                except (TypeError, ValueError):
+                    pass
+    return {
+        "id": raw.get("id"),
+        "username": raw.get("username") or raw.get("id") or "Lichess",
+        "title": raw.get("title"),
+        "online": raw.get("online"),
+        "ratings": ratings,
+    }
+
+
+def _last_move(raw: Any) -> dict[str, str] | None:
+    if isinstance(raw, str) and len(raw) >= 4:
+        return {"from": raw[:2], "to": raw[2:4]}
+    if isinstance(raw, dict) and raw.get("from") and raw.get("to"):
+        return {"from": str(raw["from"]), "to": str(raw["to"])}
+    return None
+
+
+def normalize_game(raw: dict[str, Any]) -> dict[str, Any]:
+    """Normalise one Lichess ongoing game and compute legal moves if needed."""
+    chess = require_chess()
+    game_id = str(raw.get("gameId") or raw.get("id") or "")
+    color = str(raw.get("color") or "white").lower()
+    if color not in {"white", "black"}:
+        color = "white"
+    fen = str(raw.get("fen") or chess.STARTING_FEN)
+    board = None
+    try:
+        board = chess.Board(fen)
+    except ValueError:
+        board = chess.Board()
+        fen = board.fen()
+    is_my_turn = bool(raw.get("isMyTurn"))
+    opponent_raw = raw.get("opponent") if isinstance(raw.get("opponent"), dict) else {}
+    opponent = {
+        "id": opponent_raw.get("id"),
+        "name": opponent_raw.get("name") or opponent_raw.get("id") or "对手",
+        "rating": opponent_raw.get("rating"),
+        "title": opponent_raw.get("title"),
+    }
+    perf = raw.get("perf")
+    if isinstance(perf, dict):
+        perf = perf.get("key") or perf.get("name")
+    return {
+        "id": game_id,
+        "color": color,
+        "fen": board.fen(),
+        "turn": "white" if board.turn else "black",
+        "is_my_turn": is_my_turn,
+        "last_move": _last_move(raw.get("lastMove") or raw.get("last_move")),
+        "opponent": opponent,
+        "speed": raw.get("speed") or perf,
+        "perf": perf,
+        "rated": bool(raw.get("rated")),
+        "variant": raw.get("variant") if isinstance(raw.get("variant"), str) else (
+            raw.get("variant", {}).get("key")
+            if isinstance(raw.get("variant"), dict)
+            else "standard"
+        ),
+        "seconds_left": raw.get("secondsLeft"),
+        "has_moved": bool(raw.get("hasMoved")),
+        "pieces": board_to_snapshot(board),
+        "legal": legal_move_list(board) if is_my_turn else [],
+        "status": raw.get("status"),
+    }
+
+
+def parse_puzzle(raw: Any) -> dict[str, Any]:
+    """Extract a solvable chess.Board + solution list from Lichess puzzle JSON."""
+    chess = require_chess()
+    if not isinstance(raw, dict):
+        raise LichessError("Lichess 谜题数据无效")
+    puzzle = raw.get("puzzle") if isinstance(raw.get("puzzle"), dict) else {}
+    game_data = raw.get("game") if isinstance(raw.get("game"), dict) else {}
+    puzzle_id = str(puzzle.get("id") or raw.get("id") or "").strip()
+    solution = [str(item).strip().lower() for item in (puzzle.get("solution") or []) if item]
+    if not puzzle_id or not solution:
+        raise LichessError("Lichess 谜题数据缺少 id 或解法")
+    initial_ply = int(puzzle.get("initialPly") or 0)
+    board = chess.Board()
+    pgn = str(game_data.get("pgn") or "").strip()
+    if pgn:
+        import chess.pgn  # type: ignore
+
+        parsed_game = chess.pgn.read_game(io.StringIO(pgn))
+        if parsed_game is not None:
+            for index, move in enumerate(parsed_game.mainline_moves()):
+                if index >= initial_ply:
+                    break
+                board.push(move)
+    return {
+        "id": puzzle_id,
+        "board": board,
+        "solution": solution,
+        "rating": puzzle.get("rating"),
+        "plays": puzzle.get("plays"),
+        "themes": list(puzzle.get("themes") or []),
+        "game_id": game_data.get("id") or puzzle.get("gameId"),
+    }

@@ -19,6 +19,7 @@ from .. import __version__
 from ..control import request_daemon
 from ..paths import data_dir, ensure_runtime_dir, lang_dir, renderer_dist_dir
 from .registry import GameService, default_service
+from .settings import load_settings, save_settings
 
 
 class EventHub:
@@ -289,19 +290,10 @@ class BackendHandler(BaseHTTPRequestHandler):
         return data_dir() / "settings.json"
 
     def _read_settings(self) -> dict[str, Any]:
-        path = self._settings_path()
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
-        return payload if isinstance(payload, dict) else {}
+        return load_settings()
 
     def _write_settings(self, payload: dict[str, Any]) -> None:
-        path = self._settings_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(path)
+        save_settings(payload)
 
     def _serve_events(self) -> None:
         client = self.server.hub.subscribe()

@@ -1957,3 +1957,122 @@ input[type="range"] {
     max-height: none;
   }
 }
+
+/* ---------------------------------------------------- move confirmation */
+.player-clock-area {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.clock-actions {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.clock-actions button {
+  min-width: 46px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+/* ------------------------------------------------------------ lichess */
+.lichess-box {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.compact-cards {
+  gap: 10px;
+}
+
+.mode-card.lichess-small {
+  padding: 12px 14px;
+  border-radius: 12px;
+}
+
+.mode-card.lichess-small .mode-icon {
+  font-size: 24px;
+}
+
+.mode-card.lichess-small strong {
+  font-size: 15px;
+  margin-bottom: 3px;
+}
+
+.mode-card.lichess-small small {
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.lichess-form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+
+.lichess-challenge-btn {
+  display: flex;
+  align-items: flex-end;
+}
+
+.lichess-challenge-btn button {
+  width: 100%;
+}
+
+.lichess-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lichess-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+}
+
+.lichess-row.selected {
+  border-color: #2f8f72;
+  box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.18);
+}
+
+.lichess-row-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lichess-board {
+  max-width: 520px;
+  margin: 0 auto;
+}
+
+.lichess-board-area {
+  max-width: 100%;
+}
+
+.lichess-puzzle-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}

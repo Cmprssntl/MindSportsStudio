@@ -286,6 +286,19 @@ export interface ClockState {
   running: boolean;
 }
 
+export interface PendingMove {
+  uci: string;
+  san: string;
+  from: string;
+  to: string;
+  promotion: string | null;
+  color: "white" | "black";
+  piece?: string | null;
+  capture?: string | null;
+  capture_square?: string | null;
+  check?: boolean;
+}
+
 export interface ChessSnapshot {
   session_id: string;
   fen: string;
@@ -294,6 +307,7 @@ export interface ChessSnapshot {
   check: boolean;
   pieces: SnapshotPiece[];
   legal: LegalMove[];
+  pending_move: PendingMove | null;
   status: string;
   in_check: boolean;
   moves: MoveRecord[];
@@ -340,4 +354,54 @@ export interface SessionView {
 export interface SseMessage {
   type: string;
   payload: unknown;
+}
+
+export interface LichessAccount {
+  id: string | null;
+  username: string;
+  title?: string | null;
+  online?: boolean | null;
+  ratings?: Record<string, number>;
+}
+
+export interface LichessGame {
+  id: string;
+  color: "white" | "black";
+  fen: string;
+  turn: "white" | "black";
+  is_my_turn: boolean;
+  last_move: { from: string; to: string } | null;
+  opponent: {
+    id?: string | null;
+    name: string;
+    rating?: number | null;
+    title?: string | null;
+  };
+  speed?: string | null;
+  perf?: string | null;
+  rated?: boolean;
+  variant?: string | null;
+  seconds_left?: number | null;
+  has_moved?: boolean;
+  pieces: SnapshotPiece[];
+  legal: LegalMove[];
+  status?: string | null;
+}
+
+export interface LichessPuzzle {
+  id: string;
+  fen: string;
+  turn: "white" | "black";
+  pieces: SnapshotPiece[];
+  legal: LegalMove[];
+  rating: number | null;
+  themes: string[];
+  plays: number | null;
+  game_id: string | null;
+  solution_length: number;
+  index: number;
+  solved: boolean;
+  wrong: boolean;
+  message: string;
+  last_move: { from: string; to: string } | null;
 }

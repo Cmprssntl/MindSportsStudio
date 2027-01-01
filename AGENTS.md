@@ -285,7 +285,21 @@ packages from `firmware/code` (`package-dir = {"" = "firmware/code"}`).
    sandbox `rematch` is allowed mid-game in the backend, but the renderer routes
    the sandbox “开始下一局” button back to the sandbox setup page with the
    previous parameters preserved so every parameter can be changed; career
-   `rematch` only after game over. ACPL (`avg_cp_loss`) averages each move's
+   `rematch` only after game over. Human moves can be staged before commit via
+   `{"type":"move", ..., "defer":true}`; the backend returns `pending_move` and a
+   preview board while the mover's clock keeps running, then `confirm_move`
+   commits/presses the clock (time forfeit still applies if flagged) and
+   `cancel_move` reverts without counting a takeback (`undos`). The renderer
+   defaults to manual confirmation with confirm/cancel buttons beside each
+   player's clock (also in clockless correspondence games); general setting
+   `auto_confirm_move` (in `data/settings.json`, default false) restores immediate
+   moves. Optional Lichess integration uses `data/settings.json`
+   `lichess_api_token` (validated only after `/api/account` succeeds) and profile
+   ops `lichess_status`/`lichess_games`/`lichess_challenge_ai`/`lichess_move`/
+   `lichess_resign`/`lichess_puzzle`/`lichess_puzzle_move` backed by
+   `backend/chess/lichess.py` (`MINDSPORTS_LICHESS_API_URL` test override); the
+   renderer enables Lichess games/puzzles pages only while the token is valid.
+   ACPL (`avg_cp_loss`) averages each move's
    optimal-solution evaluation gap (`loss_cp` = max(0, optimal POV eval −
    post-move POV eval)) and is recomputed for career and sandbox games when
    post-game analysis arrives.

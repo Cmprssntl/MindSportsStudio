@@ -11,9 +11,15 @@ import {
   getSettings,
   getUpdateStatus,
   installUpdate,
+  lichessProfile,
   saveSettings,
 } from "./api";
 import { ChessGameView } from "./chess/gameView";
+import {
+  piecesFromFen,
+  renderBoard,
+  type BoardView,
+} from "./chess/board";
 import {
   ANNOTATION_LABELS,
   escapeHtml,
@@ -34,12 +40,23 @@ import type {
   EngineRecord,
   EngineStrength,
   HistoryEntry,
+  LichessAccount,
+  LichessGame,
+  LichessPuzzle,
   ProfileResponse,
   SessionView,
   SseMessage,
 } from "./types";
 
-type Screen = "title" | "select" | "settings" | "general-settings" | "setup" | "game";
+type Screen =
+  | "title"
+  | "select"
+  | "settings"
+  | "general-settings"
+  | "setup"
+  | "game"
+  | "lichess-games"
+  | "lichess-puzzles";
 type UiMode = "career" | "sandbox";
 type CareerMode = "ranked" | "casual";
 
@@ -80,6 +97,14 @@ const MOVE_ANIMATION_OPTIONS = [
   { value: 400, label: "标准（400 毫秒）", short: "400 毫秒" },
   { value: 650, label: "慢（650 毫秒）", short: "650 毫秒" },
   { value: 900, label: "很慢（900 毫秒）", short: "900 毫秒" },
+];
+
+const LICHESS_TIME_OPTIONS = [
+  { value: "3+0", label: "3+0 · 超快棋", minutes: 3, increment: 0 },
+  { value: "3+2", label: "3+2 · 超快棋", minutes: 3, increment: 2 },
+  { value: "5+0", label: "5+0 · 快棋", minutes: 5, increment: 0 },
+  { value: "10+0", label: "10+0 · 快棋", minutes: 10, increment: 0 },
+  { value: "15+10", label: "15+10 · 慢棋", minutes: 15, increment: 10 },
 ];
 
 function moveAnimationShort(ms: number): string {
@@ -215,6 +240,22 @@ export class App {
   private updateMessage = "";
   private updateAvailableVersion: string | null = null;
   private updateRestartRequired = false;
+  private autoConfirmMove = false;
+  private lichessToken = "";
+  private lichessValid = false;
+  private lichessAccount: LichessAccount | null = null;
+  private lichessError = "";
+  private lichessTokenBusy = false;
+  private lichessGamesBusy = false;
+  private lichessGames: LichessGame[] = [];
+  private lichessSelectedGameId: string | null = null;
+  private lichessSelectedSquare: string | null = null;
+  private lichessPuzzleBusy = false;
+  private lichessPuzzle: LichessPuzzle | null = null;
+  private lichessPuzzleSelected: string | null = null;
+  private lichessAiLevel = 2;
+  private lichessAiColor = "random";
+  private lichessAiTimeKey = "5+0";
 
   private setup: SetupState = {
     careerMode: "ranked",
@@ -248,7 +289,11 @@ export class App {
       if (!target) return;
       if (!target.closest(".cselect")) this.closeCselectMenus();
       const actionEl = target.closest<HTMLElement>("[data-app-action]");
-      if (!actionEl) return;
+      if (!actionEl) {
+        const squareEl = target.closest<HTMLElement>(".square[data-square]");
+        if (squareEl) this.handleBoardSquareClick(squareEl.dataset.square ?? "");
+        return;
+      }
       const action = actionEl.dataset.appAction ?? "";
       void this.handleAppAction(action, actionEl);
     });
@@ -271,6 +316,14 @@ export class App {
         void saveSettings({ auto_check_update: this.autoCheckUpdate }).catch(
           () => undefined,
         );
+        return;
+      }
+      if (target.id === "settings-auto-confirm") {
+        this.autoConfirmMove = target.checked;
+        void saveSettings({ auto_confirm_move: this.autoConfirmMove }).catch(
+          () => undefined,
+        );
+        this.gameView?.setAutoConfirmMove(this.autoConfirmMove);
         return;
       }
       if (this.screen === "setup") this.handleSetupChange(target);
@@ -313,6 +366,11 @@ export class App {
         }
       }
       this.autoCheckUpdate = settings.auto_check_update === true;
+      this.autoConfirmMove = settings.auto_confirm_move === true;
+      this.lichessToken =
+        typeof settings.lichess_api_token === "string"
+          ? settings.lichess_api_token.trim()
+          : "";
       if (this.autoCheckUpdate) {
         window.setTimeout(() => {
           void this.refreshUpdateStatus();
@@ -500,6 +558,12 @@ export class App {
       const color: SideColor = id.endsWith("black") ? "black" : "white";
       this.setSandboxSide(color, value);
       this.renderSetup();
+    } else if (id === "lichess-ai-level") {
+      this.lichessAiLevel = Math.max(1, Math.min(8, Number(value) || 2));
+    } else if (id === "lichess-ai-color") {
+      this.lichessAiColor = value;
+    } else if (id === "lichess-ai-time") {
+      this.lichessAiTimeKey = value;
     }
   }
 
@@ -635,6 +699,26 @@ export class App {
     } else if (action === "engine-remove") {
       const id = el.dataset.engineId;
       if (id) await this.removeEngine(id);
+    } else if (action === "lichess-save-token") {
+      await this.saveLichessToken();
+    } else if (action === "lichess-clear-token") {
+      await this.clearLichessToken();
+    } else if (action === "open-lichess") {
+      await this.openLichess(el.dataset.lichess === "puzzles" ? "puzzles" : "games");
+    } else if (action === "lichess-games-refresh") {
+      await this.refreshLichessGames();
+    } else if (action === "lichess-select-game") {
+      this.lichessSelectedGameId = el.dataset.gameId ?? null;
+      this.lichessSelectedSquare = null;
+      this.renderLichessGames();
+    } else if (action === "lichess-challenge-ai") {
+      await this.challengeLichessAi();
+    } else if (action === "lichess-resign") {
+      await this.resignLichessGame();
+    } else if (action === "lichess-puzzle") {
+      await this.loadLichessPuzzle(el.dataset.mode === "next" ? "next" : "daily");
+    } else if (action === "lichess-puzzle-retry") {
+      await this.loadLichessPuzzle(el.dataset.mode === "next" ? "next" : "daily");
     }
   }
 
@@ -712,6 +796,7 @@ export class App {
         },
       },
       this.moveAnimationMs,
+      this.autoConfirmMove,
     );
     this.gameView.mount();
   }
@@ -744,12 +829,18 @@ export class App {
     } catch {
       this.renderSelect();
     }
+    if (this.lichessToken && !this.lichessValid && !this.lichessTokenBusy) {
+      void this.refreshLichessStatus();
+    }
   }
 
   private async openSettings(): Promise<void> {
     if (!(await this.closeActiveGame(true))) return;
     this.screen = "settings";
     this.renderSettings();
+    if (this.lichessToken && !this.lichessValid && !this.lichessTokenBusy) {
+      void this.refreshLichessStatus();
+    }
   }
 
   private async backToTitle(): Promise<void> {
@@ -993,9 +1084,48 @@ export class App {
                 <span class="mode-icon">⚙</span>
                 <span>
                   <strong>设置</strong>
-                  <small>引擎管理、自定义引擎等级分校准与界面偏好</small>
+                  <small>引擎管理、Lichess 适配、自定义引擎等级分校准与界面偏好</small>
                 </span>
               </button>
+            </div>
+            <div class="lichess-box">
+              <div class="panel-head">
+                <h2>Lichess 适配（可选）</h2>
+                <span class="badge ${this.lichessValid ? "accent" : ""}">${
+                  this.lichessValid
+                    ? `已连接${this.lichessAccount?.username ? ` · ${escapeHtml(this.lichessAccount.username)}` : ""}`
+                    : this.lichessToken
+                      ? this.lichessTokenBusy
+                        ? "验证中…"
+                        : "Token 无效或未验证"
+                      : "未配置"
+                }</span>
+              </div>
+              <div class="mode-cards compact-cards">
+                <button type="button" class="mode-card lichess-small" data-app-action="open-lichess" data-lichess="games" ${
+                  this.lichessValid ? "" : "disabled"
+                }>
+                  <span class="mode-icon">♜</span>
+                  <span>
+                    <strong>Lichess 对局</strong>
+                    <small>查看进行中对局、在 Lichess 上走子/认输，或与电脑开始新对局</small>
+                  </span>
+                </button>
+                <button type="button" class="mode-card lichess-small" data-app-action="open-lichess" data-lichess="puzzles" ${
+                  this.lichessValid ? "" : "disabled"
+                }>
+                  <span class="mode-icon">🧩</span>
+                  <span>
+                    <strong>Lichess 谜题</strong>
+                    <small>每日谜题与随机谜题，在本地棋盘上逐步解题</small>
+                  </span>
+                </button>
+              </div>
+              ${
+                !this.lichessValid
+                  ? `<div class="muted small panel-note">请在“设置 → Lichess 适配”中填写并验证 Lichess API Token；验证通过后才可使用对局与谜题功能。</div>`
+                  : ""
+              }
             </div>
             <div class="info-box compact">
               当前等级分 <b>${career?.rating ?? "—"}</b>
@@ -1602,6 +1732,66 @@ export class App {
             </label>
             <p class="hint">生涯模式对局进行中不会显示引擎分析与评注；对局结束后可在棋局页查看。</p>
           </section>
+          <section class="panel">
+            <div class="panel-head"><h2>对弈操作</h2></div>
+            <label class="checkbox-row">
+              <input type="checkbox" id="settings-auto-confirm" ${
+                this.autoConfirmMove ? "checked" : ""
+              } /> 着子后自动确认（无需点击“确认”按钮）
+            </label>
+            <p class="hint">关闭时，走子后棋钟继续计时，需点击棋钟旁的“确认”按钮才完成着子并停钟；确认前可点击“撤销”恢复该步且不计入悔棋。通讯棋没有棋钟，但同样显示确认/撤销按钮。开启此项后走子立即完成。</p>
+          </section>
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Lichess 适配（可选）</h2>
+              <span class="badge ${this.lichessValid ? "accent" : ""}">${
+                this.lichessValid
+                  ? `已验证${this.lichessAccount?.username ? ` · ${escapeHtml(this.lichessAccount.username)}` : ""}`
+                  : this.lichessToken
+                    ? "未验证 / 无效"
+                    : "未配置"
+              }</span>
+            </div>
+            <div class="field">
+              <label for="settings-lichess-token">Lichess API Token</label>
+              <input
+                id="settings-lichess-token"
+                type="password"
+                autocomplete="off"
+                value="${escapeHtml(this.lichessToken)}"
+                placeholder="在 lichess.org/account/oauth/token 创建并粘贴 Token"
+              />
+              <div class="muted small">Token 保存在 data/settings.json；仅当通过 Lichess API 验证后才可使用对局与谜题功能。</div>
+            </div>
+            <div class="inline-row">
+              <button type="button" class="primary small" data-app-action="lichess-save-token" ${
+                this.lichessTokenBusy ? "disabled" : ""
+              }>${this.lichessTokenBusy ? "验证中…" : "保存并验证"}</button>
+              <button type="button" class="secondary small" data-app-action="lichess-clear-token" ${
+                this.lichessTokenBusy ? "disabled" : ""
+              }>清除 Token</button>
+            </div>
+            ${
+              this.lichessError
+                ? `<div class="notice warning">${escapeHtml(this.lichessError)}</div>`
+                : ""
+            }
+            ${
+              this.lichessValid && this.lichessAccount
+                ? `<div class="info-box compact">已连接 Lichess 账号 <b>${escapeHtml(
+                    this.lichessAccount.username,
+                  )}</b>${
+                    this.lichessAccount.ratings &&
+                    Object.keys(this.lichessAccount.ratings).length > 0
+                      ? ` · ${Object.entries(this.lichessAccount.ratings)
+                          .map(([key, value]) => `${escapeHtml(key)} ${value}`)
+                          .join(" · ")}`
+                      : ""
+                  }</div>`
+                : ""
+            }
+            <p class="hint">通过 Lichess API 提供进行中对局查看/走子/认输、与电脑开始对局以及每日/随机谜题；Token 无效或未验证时功能保持禁用。</p>
+          </section>
         </main>
       </div>
     `;
@@ -1769,6 +1959,539 @@ export class App {
       this.installBusy = false;
       this.renderSettings();
     }
+  }
+
+  // ------------------------------------------------------------- lichess
+  private async refreshLichessStatus(saveToken?: string): Promise<void> {
+    if (this.lichessTokenBusy) return;
+    this.lichessTokenBusy = true;
+    this.lichessError = "";
+    if (this.screen === "settings") this.renderSettings();
+    try {
+      const body: Record<string, unknown> = { op: "lichess_status" };
+      if (saveToken !== undefined) body.token = saveToken;
+      const result = await lichessProfile(body);
+      const valid = result.valid === true;
+      this.lichessValid = valid;
+      this.lichessError =
+        typeof result.error === "string" && result.error ? result.error : "";
+      if (valid && result.account && typeof result.account === "object") {
+        this.lichessAccount = result.account as LichessAccount;
+        if (saveToken !== undefined) this.lichessToken = saveToken;
+      } else {
+        this.lichessAccount = null;
+        if (saveToken === "") this.lichessToken = "";
+      }
+    } catch (error) {
+      this.lichessValid = false;
+      this.lichessAccount = null;
+      this.lichessError = (error as Error).message;
+    } finally {
+      this.lichessTokenBusy = false;
+      if (this.screen === "settings") this.renderSettings();
+      else if (this.screen === "select") this.renderSelect();
+      else if (this.screen === "lichess-games") this.renderLichessGames();
+      else if (this.screen === "lichess-puzzles") this.renderLichessPuzzles();
+    }
+  }
+
+  private async saveLichessToken(): Promise<void> {
+    const input = this.root.querySelector<HTMLInputElement>("#settings-lichess-token");
+    const token = input?.value.trim() ?? "";
+    if (!token) {
+      this.toast("请输入 Lichess API Token", "error");
+      return;
+    }
+    this.lichessToken = token;
+    await this.refreshLichessStatus(token);
+    if (this.lichessValid) {
+      this.toast("Lichess API Token 已验证并保存", "info");
+    } else {
+      this.toast(`验证失败：${this.lichessError || "Token 无效"}`, "error");
+    }
+  }
+
+  private async clearLichessToken(): Promise<void> {
+    await this.refreshLichessStatus("");
+    this.toast("已清除 Lichess API Token", "info");
+  }
+
+  private async openLichess(section: "games" | "puzzles"): Promise<void> {
+    if (!this.lichessValid) {
+      this.toast("请先在设置中配置并验证有效的 Lichess API Token", "warning");
+      return;
+    }
+    if (!(await this.closeActiveGame(true))) return;
+    if (section === "puzzles") {
+      this.screen = "lichess-puzzles";
+      this.renderLichessPuzzles();
+      if (!this.lichessPuzzle) {
+        await this.loadLichessPuzzle("daily");
+      }
+    } else {
+      this.screen = "lichess-games";
+      this.renderLichessGames();
+      await this.refreshLichessGames();
+    }
+  }
+
+  private lichessPageHeader(title: string, subtitle: string): string {
+    return `
+      <header class="page-header">
+        <div class="page-brand">
+          <span class="brand-mark small-mark">♞</span>
+          <div>
+            <h2>${escapeHtml(title)}</h2>
+            <div class="subtitle">${escapeHtml(subtitle)}</div>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button type="button" class="secondary small" data-app-action="open-lichess" data-lichess="games">Lichess 对局</button>
+          <button type="button" class="secondary small" data-app-action="open-lichess" data-lichess="puzzles">Lichess 谜题</button>
+          <button type="button" class="secondary small" data-app-action="back-select">返回国际象棋</button>
+          <button type="button" class="secondary small" data-app-action="back-title">返回标题界面</button>
+        </div>
+      </header>
+    `;
+  }
+
+  private renderLichessGames(): void {
+    const selected =
+      this.lichessGames.find((game) => game.id === this.lichessSelectedGameId) ?? null;
+    const gamesHtml =
+      this.lichessGames.length === 0
+        ? `<div class="muted">暂无进行中的 Lichess 对局。可以在上方与电脑开始一局。</div>`
+        : this.lichessGames
+            .map((game) => {
+              const isSelected = game.id === selected?.id;
+              return `
+                <div class="lichess-row ${isSelected ? "selected" : ""}">
+                  <div class="lichess-row-main">
+                    <span class="badge">${escapeHtml(sideLabel(game.color))}</span>
+                    <strong>${escapeHtml(game.opponent.name)}</strong>
+                    <span class="muted small">${escapeHtml(
+                      game.speed ?? game.perf ?? game.variant ?? "standard",
+                    )}${game.rated ? " · 计分" : ""}${game.opponent.rating ? ` · ${game.opponent.rating}` : ""}</span>
+                    <span class="badge ${game.is_my_turn ? "accent" : ""}">${
+                      game.is_my_turn ? "你的回合" : "等待对手"
+                    }</span>
+                  </div>
+                  <button type="button" class="small ${
+                    isSelected ? "primary" : "secondary"
+                  }" data-app-action="lichess-select-game" data-game-id="${escapeHtml(game.id)}">${
+                    isSelected ? "当前查看" : "查看棋盘"
+                  }</button>
+                </div>
+              `;
+            })
+            .join("");
+    let boardHtml = `<div class="muted small panel-note">选择一个进行中的对局查看棋盘并在 Lichess 上走子。</div>`;
+    if (selected) {
+      boardHtml = `
+        <div class="board-area lichess-board-area">
+          <div id="lichess-board" class="board"></div>
+          <div class="status-row">
+            <div class="game-status">${
+              selected.is_my_turn
+                ? `你的回合（${escapeHtml(sideLabel(selected.turn))}）· 在棋盘上走子将提交到 Lichess`
+                : "等待对手在 Lichess 上走子"
+            }</div>
+          </div>
+          <div class="inline-row">
+            <button type="button" class="secondary small" data-app-action="lichess-games-refresh" ${
+              this.lichessGamesBusy ? "disabled" : ""
+            }>刷新对局状态</button>
+            <button type="button" class="danger small" data-app-action="lichess-resign" ${
+              this.lichessGamesBusy ? "disabled" : ""
+            }>认输</button>
+          </div>
+          <div class="muted small">对局 ID：${escapeHtml(selected.id)} · 颜色：${escapeHtml(
+            sideLabel(selected.color),
+          )} · ${escapeHtml(selected.fen)}</div>
+        </div>
+      `;
+    }
+    const levelOptions: CSelectOption[] = [1, 2, 3, 4, 5, 6, 7, 8].map((level) => ({
+      value: String(level),
+      label: `Stockfish 等级 ${level}`,
+      short: `等级 ${level}`,
+    }));
+    const colorOptions: CSelectOption[] = [
+      { value: "random", label: "随机执子", short: "随机" },
+      { value: "white", label: "执白", short: "执白" },
+      { value: "black", label: "执黑", short: "执黑" },
+    ];
+    const timeOptions: CSelectOption[] = LICHESS_TIME_OPTIONS.map((option) => ({
+      value: option.value,
+      label: option.label,
+      short: option.value,
+    }));
+    this.screenRoot.innerHTML = `
+      <div class="page-shell">
+        ${this.lichessPageHeader("Lichess 对局", "连接 Lichess API 查看对局并与电脑对弈")}
+        <main class="settings-page">
+          <section class="panel">
+            <div class="panel-head">
+              <h2>与电脑开始新对局</h2>
+              <span class="muted small">${
+                this.lichessAccount
+                  ? `账号 ${escapeHtml(this.lichessAccount.username)}`
+                  : ""
+              }</span>
+            </div>
+            <div class="lichess-form-grid">
+              <div class="field compact">
+                <label>电脑等级</label>
+                ${cselectHtml("lichess-ai-level", String(this.lichessAiLevel), levelOptions)}
+              </div>
+              <div class="field compact">
+                <label>执子</label>
+                ${cselectHtml("lichess-ai-color", this.lichessAiColor, colorOptions)}
+              </div>
+              <div class="field compact">
+                <label>时间控制</label>
+                ${cselectHtml("lichess-ai-time", this.lichessAiTimeKey, timeOptions)}
+              </div>
+              <div class="field compact lichess-challenge-btn">
+                <label>&nbsp;</label>
+                <button type="button" class="primary" data-app-action="lichess-challenge-ai" ${
+                  this.lichessGamesBusy ? "disabled" : ""
+                }>开始 Lichess 对局</button>
+              </div>
+            </div>
+            <div class="muted small">将在 Lichess 创建一场与 Stockfish 电脑的对局；创建后可在下方列表中继续走子。</div>
+          </section>
+          <section class="panel">
+            <div class="panel-head">
+              <h2>进行中的对局</h2>
+              <div class="panel-head-actions">
+                <span class="muted small">${this.lichessGames.length} 局</span>
+                <button type="button" class="secondary small" data-app-action="lichess-games-refresh" ${
+                  this.lichessGamesBusy ? "disabled" : ""
+                }>${this.lichessGamesBusy ? "刷新中…" : "刷新"}</button>
+              </div>
+            </div>
+            <div class="lichess-list">${gamesHtml}</div>
+          </section>
+          ${selected ? `<section class="panel">${boardHtml}</section>` : `<section class="panel">${boardHtml}</section>`}
+        </main>
+      </div>
+    `;
+    if (selected) {
+      const container = this.root.querySelector<HTMLElement>("#lichess-board");
+      if (container) {
+        const pieces =
+          selected.pieces && selected.pieces.length > 0
+            ? selected.pieces
+            : piecesFromFen(selected.fen);
+        const view: BoardView = {
+          pieces,
+          flipped: selected.color === "black",
+          selected: this.lichessSelectedSquare,
+          legal: selected.is_my_turn ? selected.legal : [],
+          lastMove: selected.last_move,
+          hint: null,
+          replayArrow: null,
+          captureSquare: null,
+          checkSquare: null,
+          annotation: null,
+          outcomeBadges: [],
+          animation: null,
+          interactive: selected.is_my_turn && !this.lichessGamesBusy,
+        };
+        renderBoard(container, view);
+      }
+    }
+  }
+
+  private async refreshLichessGames(): Promise<void> {
+    if (this.lichessGamesBusy) return;
+    this.lichessGamesBusy = true;
+    if (this.screen === "lichess-games") this.renderLichessGames();
+    try {
+      const result = await lichessProfile({ op: "lichess_games" });
+      if (result.account && typeof result.account === "object") {
+        this.lichessAccount = result.account as LichessAccount;
+      }
+      this.lichessGames = Array.isArray(result.games)
+        ? (result.games as LichessGame[])
+        : [];
+      if (
+        this.lichessSelectedGameId &&
+        !this.lichessGames.some((game) => game.id === this.lichessSelectedGameId)
+      ) {
+        this.lichessSelectedGameId = null;
+      }
+    } catch (error) {
+      this.toast(`读取 Lichess 对局失败：${(error as Error).message}`, "error");
+    } finally {
+      this.lichessGamesBusy = false;
+      if (this.screen === "lichess-games") this.renderLichessGames();
+    }
+  }
+
+  private async challengeLichessAi(): Promise<void> {
+    if (this.lichessGamesBusy) return;
+    this.lichessGamesBusy = true;
+    if (this.screen === "lichess-games") this.renderLichessGames();
+    try {
+      const tc =
+        LICHESS_TIME_OPTIONS.find((item) => item.value === this.lichessAiTimeKey) ??
+        LICHESS_TIME_OPTIONS[2];
+      const result = await lichessProfile({
+        op: "lichess_challenge_ai",
+        level: this.lichessAiLevel,
+        minutes: tc.minutes,
+        increment: tc.increment,
+        color: this.lichessAiColor,
+      });
+      if (result.account && typeof result.account === "object") {
+        this.lichessAccount = result.account as LichessAccount;
+      }
+      if (Array.isArray(result.games)) {
+        this.lichessGames = result.games as LichessGame[];
+      }
+      const challenge = result.challenge as { id?: string } | undefined;
+      if (challenge?.id) {
+        const match = this.lichessGames.find((game) => game.id === challenge.id);
+        if (match) this.lichessSelectedGameId = match.id;
+      }
+      if (!this.lichessSelectedGameId && this.lichessGames.length > 0) {
+        this.lichessSelectedGameId = this.lichessGames[0].id;
+      }
+      this.toast("已向 Lichess 电脑发起对局", "info");
+    } catch (error) {
+      this.toast(`创建 Lichess 对局失败：${(error as Error).message}`, "error");
+    } finally {
+      this.lichessGamesBusy = false;
+      if (this.screen === "lichess-games") this.renderLichessGames();
+    }
+  }
+
+  private async resignLichessGame(): Promise<void> {
+    const game = this.lichessGames.find((item) => item.id === this.lichessSelectedGameId);
+    if (!game || this.lichessGamesBusy) return;
+    if (
+      !window.confirm(`确定要在 Lichess 对局中对 ${game.opponent.name} 认输吗？`)
+    ) {
+      return;
+    }
+    this.lichessGamesBusy = true;
+    if (this.screen === "lichess-games") this.renderLichessGames();
+    try {
+      await lichessProfile({ op: "lichess_resign", game_id: game.id });
+      this.toast("已在 Lichess 上认输", "info");
+      this.lichessSelectedGameId = null;
+    } catch (error) {
+      this.toast(`认输失败：${(error as Error).message}`, "error");
+    } finally {
+      this.lichessGamesBusy = false;
+      await this.refreshLichessGames();
+    }
+  }
+
+  private async playLichessMove(game: LichessGame, uci: string): Promise<void> {
+    this.lichessGamesBusy = true;
+    this.lichessSelectedSquare = null;
+    if (this.screen === "lichess-games") this.renderLichessGames();
+    try {
+      await lichessProfile({ op: "lichess_move", game_id: game.id, move: uci });
+    } catch (error) {
+      this.toast(`Lichess 走子失败：${(error as Error).message}`, "error");
+    } finally {
+      this.lichessGamesBusy = false;
+      await this.refreshLichessGames();
+    }
+  }
+
+  private renderLichessPuzzles(): void {
+    const puzzle = this.lichessPuzzle;
+    let body = `<div class="muted">点击“每日谜题”或“下一题”加载 Lichess 谜题。</div>`;
+    if (puzzle) {
+      const themes =
+        puzzle.themes.length > 0
+          ? puzzle.themes.map((theme) => escapeHtml(theme)).join(" · ")
+          : "—";
+      body = `
+        <div class="lichess-puzzle-meta">
+          <span class="badge accent">谜题 ${escapeHtml(puzzle.id)}</span>
+          <span class="muted small">难度 ${puzzle.rating ?? "—"}${
+            puzzle.plays ? ` · 已有 ${puzzle.plays} 次尝试` : ""
+          }</span>
+          <span class="badge">${puzzle.solved ? "已完成" : `进度 ${puzzle.index}/${puzzle.solution_length}`}</span>
+        </div>
+        <div id="lichess-puzzle-board" class="board lichess-board"></div>
+        <div class="status-row">
+          <div class="game-status">${
+            puzzle.solved
+              ? "谜题已完成！"
+              : `你的回合（${escapeHtml(sideLabel(puzzle.turn))}）· 在棋盘上走出答案`
+          }</div>
+        </div>
+        ${
+          puzzle.message
+            ? `<div class="notice ${puzzle.wrong ? "warning" : ""}">${escapeHtml(puzzle.message)}</div>`
+            : ""
+        }
+        ${puzzle.wrong ? `<div class="muted small">提示：${escapeHtml(themes)}</div>` : ""}
+        <div class="muted small">主题：${themes}</div>
+        <div class="inline-row">
+          <button type="button" class="secondary small" data-app-action="lichess-puzzle" data-mode="daily">每日谜题</button>
+          <button type="button" class="secondary small" data-app-action="lichess-puzzle" data-mode="next">下一题</button>
+          ${
+            puzzle.solved
+              ? `<button type="button" class="primary small" data-app-action="lichess-puzzle" data-mode="next">继续下一题</button>`
+              : ""
+          }
+        </div>
+      `;
+    }
+    this.screenRoot.innerHTML = `
+      <div class="page-shell">
+        ${this.lichessPageHeader("Lichess 谜题", "通过 Lichess API 获取并解答谜题")}
+        <main class="settings-page">
+          <section class="panel">
+            <div class="panel-head">
+              <h2>谜题</h2>
+              <div class="panel-head-actions">
+                <button type="button" class="secondary small" data-app-action="lichess-puzzle" data-mode="daily" ${
+                  this.lichessPuzzleBusy ? "disabled" : ""
+                }>${this.lichessPuzzleBusy ? "加载中…" : "每日谜题"}</button>
+                <button type="button" class="secondary small" data-app-action="lichess-puzzle" data-mode="next" ${
+                  this.lichessPuzzleBusy ? "disabled" : ""
+                }>下一题</button>
+              </div>
+            </div>
+            ${body}
+          </section>
+        </main>
+      </div>
+    `;
+    if (puzzle) {
+      const container = this.root.querySelector<HTMLElement>("#lichess-puzzle-board");
+      if (container) {
+        const pieces =
+          puzzle.pieces && puzzle.pieces.length > 0
+            ? puzzle.pieces
+            : piecesFromFen(puzzle.fen);
+        const view: BoardView = {
+          pieces,
+          flipped: false,
+          selected: this.lichessPuzzleSelected,
+          legal: puzzle.solved ? [] : puzzle.legal,
+          lastMove: puzzle.last_move,
+          hint: null,
+          replayArrow: null,
+          captureSquare: null,
+          checkSquare: null,
+          annotation: null,
+          outcomeBadges: [],
+          animation: null,
+          interactive: !puzzle.solved && !this.lichessPuzzleBusy,
+        };
+        renderBoard(container, view);
+      }
+    }
+  }
+
+  private async loadLichessPuzzle(mode: "daily" | "next"): Promise<void> {
+    if (this.lichessPuzzleBusy) return;
+    this.lichessPuzzleBusy = true;
+    this.lichessPuzzleSelected = null;
+    if (this.screen === "lichess-puzzles") this.renderLichessPuzzles();
+    try {
+      const result = await lichessProfile({ op: "lichess_puzzle", mode });
+      if (result.puzzle && typeof result.puzzle === "object") {
+        this.lichessPuzzle = result.puzzle as LichessPuzzle;
+      }
+    } catch (error) {
+      this.toast(`加载 Lichess 谜题失败：${(error as Error).message}`, "error");
+    } finally {
+      this.lichessPuzzleBusy = false;
+      if (this.screen === "lichess-puzzles") this.renderLichessPuzzles();
+    }
+  }
+
+  private async playLichessPuzzleMove(puzzle: LichessPuzzle, uci: string): Promise<void> {
+    this.lichessPuzzleBusy = true;
+    this.lichessPuzzleSelected = null;
+    if (this.screen === "lichess-puzzles") this.renderLichessPuzzles();
+    try {
+      const result = await lichessProfile({
+        op: "lichess_puzzle_move",
+        id: puzzle.id,
+        move: uci,
+      });
+      if (result.puzzle && typeof result.puzzle === "object") {
+        this.lichessPuzzle = result.puzzle as LichessPuzzle;
+      }
+    } catch (error) {
+      this.toast(`提交谜题着法失败：${(error as Error).message}`, "error");
+    } finally {
+      this.lichessPuzzleBusy = false;
+      if (this.screen === "lichess-puzzles") this.renderLichessPuzzles();
+    }
+  }
+
+  private handleBoardSquareClick(square: string): void {
+    if (!square) return;
+    if (this.screen === "lichess-games") {
+      void this.handleLichessGameSquare(square);
+    } else if (this.screen === "lichess-puzzles") {
+      void this.handleLichessPuzzleSquare(square);
+    }
+  }
+
+  private async handleLichessGameSquare(square: string): Promise<void> {
+    const game = this.lichessGames.find((item) => item.id === this.lichessSelectedGameId);
+    if (!game || this.lichessGamesBusy || !game.is_my_turn) return;
+    if (this.lichessSelectedSquare === square) {
+      this.lichessSelectedSquare = null;
+      this.renderLichessGames();
+      return;
+    }
+    if (this.lichessSelectedSquare) {
+      const candidates = game.legal.filter(
+        (move) => move.from === this.lichessSelectedSquare && move.to === square,
+      );
+      if (candidates.length > 0) {
+        const move = candidates.find((item) => item.promotion === "q") ?? candidates[0];
+        await this.playLichessMove(game, move.uci);
+        return;
+      }
+    }
+    if (game.legal.some((move) => move.from === square)) {
+      this.lichessSelectedSquare = square;
+    } else {
+      this.lichessSelectedSquare = null;
+    }
+    this.renderLichessGames();
+  }
+
+  private async handleLichessPuzzleSquare(square: string): Promise<void> {
+    const puzzle = this.lichessPuzzle;
+    if (!puzzle || puzzle.solved || this.lichessPuzzleBusy) return;
+    if (this.lichessPuzzleSelected === square) {
+      this.lichessPuzzleSelected = null;
+      this.renderLichessPuzzles();
+      return;
+    }
+    if (this.lichessPuzzleSelected) {
+      const candidates = puzzle.legal.filter(
+        (move) => move.from === this.lichessPuzzleSelected && move.to === square,
+      );
+      if (candidates.length > 0) {
+        const move = candidates.find((item) => item.promotion === "q") ?? candidates[0];
+        await this.playLichessPuzzleMove(puzzle, move.uci);
+        return;
+      }
+    }
+    if (puzzle.legal.some((move) => move.from === square)) {
+      this.lichessPuzzleSelected = square;
+    } else {
+      this.lichessPuzzleSelected = null;
+    }
+    this.renderLichessPuzzles();
   }
 
   private toast(message: string, kind: "info" | "error" | "warning" = "info"): void {

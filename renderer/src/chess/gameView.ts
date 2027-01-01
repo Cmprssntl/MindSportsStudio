@@ -68,6 +68,7 @@ export class ChessGameView {
   private sidebarCollapsed = false;
   private clockTimer: number | null = null;
   private destroyed = false;
+  private autoConfirmMove = false;
 
   private layoutEl!: HTMLElement;
   private boardEl!: HTMLElement;
@@ -106,16 +107,23 @@ export class ChessGameView {
     initialView: SessionView,
     callbacks: GameViewCallbacks,
     animationDurationMs = 400,
+    autoConfirmMove = false,
   ) {
     this.container = container;
     this.options = options;
     this.session = initialView;
     this.callbacks = callbacks;
     this.animationDurationMs = Math.max(0, Math.round(animationDurationMs));
+    this.autoConfirmMove = autoConfirmMove;
   }
 
   setAnimationDuration(ms: number): void {
     this.animationDurationMs = Math.max(0, Math.round(ms));
+  }
+
+  setAutoConfirmMove(enabled: boolean): void {
+    this.autoConfirmMove = enabled;
+    if (!this.destroyed) this.renderState();
   }
 
   get activeSessionId(): string {
@@ -362,6 +370,17 @@ export class ChessGameView {
       }
       if (target.closest("#pgn-download")) {
         this.downloadPgn();
+        return;
+      }
+      const clockBtn = target.closest<HTMLButtonElement>("button[data-clock-action]");
+      if (clockBtn) {
+        if (clockBtn.disabled) return;
+        const clockAction = clockBtn.dataset.clockAction;
+        if (clockAction === "confirm-move") {
+          void this.performAction({ type: "confirm_move" });
+        } else if (clockAction === "cancel-move") {
+          void this.performAction({ type: "cancel_move" });
+        }
         return;
       }
       const toolBtn = target.closest<HTMLButtonElement>("button[data-tool]");
@@ -636,7 +655,12 @@ export class ChessGameView {
     this.mutationInFlight = true;
     try {
       const view = await sendAction(this.session.session_id, action);
-      this.updateSession(view, action.type === "rematch" || action.type === "undo");
+      const resetView =
+        action.type === "rematch" ||
+        action.type === "undo" ||
+        action.type === "confirm_move" ||
+        action.type === "cancel_move";
+      this.updateSession(view, resetView);
       return true;
     } catch (error) {
       this.toast((error as Error).message, "error");
@@ -649,6 +673,7 @@ export class ChessGameView {
   private async sendMove(from: string, to: string, promotion?: string): Promise<void> {
     const payload: Record<string, unknown> = { type: "move", from, to };
     if (promotion) payload.promotion = promotion;
+    if (!this.autoConfirmMove) payload.defer = true;
     await this.performAction(payload);
   }
 
@@ -694,6 +719,7 @@ export class ChessGameView {
       state.game_over ||
       state.engine_thinking ||
       state.paused ||
+      state.pending_move ||
       this.pendingPromotion
     ) {
       return;
@@ -873,22 +899,30 @@ export class ChessGameView {
       (color) => state.players[color]?.kind === "human",
     );
     const sandbox = state.mode === "sandbox";
+    const pending = Boolean(state.pending_move);
     const canUndo =
       !replaying &&
       !state.game_over &&
       !state.engine_thinking &&
       !state.paused &&
+      !pending &&
       state.moves.length > 0;
     const canDraw =
       !replaying &&
       !state.game_over &&
       !state.engine_thinking &&
       !state.paused &&
+      !pending &&
       hasHuman;
     const canResign = !replaying && !state.game_over && hasHuman;
     const canHint =
-      sandbox && !replaying && !state.game_over && !state.engine_thinking && !state.paused;
-    const canPause = sandbox && !replaying && !state.game_over;
+      sandbox &&
+      !replaying &&
+      !state.game_over &&
+      !state.engine_thinking &&
+      !state.paused &&
+      !pending;
+    const canPause = sandbox && !replaying && !state.game_over && !pending;
     const canRematch = sandbox || state.game_over;
     this.actionsPanelEl.innerHTML = `
       <div class="panel-head"><h2>操作</h2></div>
@@ -957,8 +991,9 @@ export class ChessGameView {
     const flipped = state.flipped;
     let legal = state.legal;
     let selected = this.selectedSquare;
-    let lastMove: { from: string; to: string } | null = state.last_move
-      ? { from: state.last_move.from, to: state.last_move.to }
+    const lastMoveSource = state.pending_move ?? state.last_move;
+    let lastMove: { from: string; to: string } | null = lastMoveSource
+      ? { from: lastMoveSource.from, to: lastMoveSource.to }
       : null;
     let hint: BoardView["hint"] = null;
     let replayArrow: BoardView["replayArrow"] = null;
@@ -1332,6 +1367,21 @@ export class ChessGameView {
         )}</div>`
       : "";
     const isTurn = state.turn === color && !state.game_over;
+    const pendingColor = state.pending_move?.color ?? null;
+    const pendingHere = pendingColor === color;
+    const controls = `
+      <div class="player-clock-area">
+        ${clock}
+        <div class="clock-actions">
+          <button type="button" class="small primary" data-clock-action="confirm-move" data-clock-btn-color="${color}" ${
+            pendingHere ? "" : "disabled"
+          } title="${pendingHere ? "确认着子并停止本方棋钟" : "走子后点击确认"}">确认</button>
+          <button type="button" class="small secondary" data-clock-action="cancel-move" data-clock-btn-color="${color}" ${
+            pendingHere ? "" : "disabled"
+          } title="${pendingHere ? "撤销尚未确认的着子（不算悔棋）" : "撤销尚未确认的着子"}">撤销</button>
+        </div>
+      </div>
+    `;
     return `
       <div class="player-info ${isTurn ? "to-move" : ""}">
         <div class="player-name-row">
@@ -1342,7 +1392,7 @@ export class ChessGameView {
         </div>
         <div class="captured-row">${capturedGlyphs}</div>
       </div>
-      ${clock}
+      ${controls}
     `;
   }
 
@@ -1369,6 +1419,22 @@ export class ChessGameView {
       const color = dot?.classList.contains("white") ? "white" : "black";
       info.classList.toggle("to-move", state.turn === color && !state.game_over);
     }
+    this.updateClockButtons();
+  }
+
+  private updateClockButtons(): void {
+    if (!this.session) return;
+    const pendingColor = this.session.state.pending_move?.color ?? null;
+    for (const color of ["white", "black"] as const) {
+      const enabled = pendingColor === color;
+      this.container
+        .querySelectorAll<HTMLButtonElement>(
+          `[data-clock-btn-color="${color}"]`,
+        )
+        .forEach((button) => {
+          button.disabled = !enabled;
+        });
+    }
   }
 
   private updateStatus(): void {
@@ -1384,6 +1450,13 @@ export class ChessGameView {
     }
     if (state.paused) {
       this.statusEl.textContent = "已暂停";
+      return;
+    }
+    if (state.pending_move) {
+      const pending = state.pending_move;
+      this.statusEl.textContent = state.clock.enabled
+        ? `${sideLabel(pending.color)} · 着子待确认（棋钟继续计时，点击“确认”后停钟）`
+        : `${sideLabel(pending.color)} · 着子待确认（点击“确认”完成着子，或“撤销”取消）`;
       return;
     }
     if (state.engine_thinking) {
