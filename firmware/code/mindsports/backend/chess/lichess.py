@@ -337,11 +337,39 @@ class LichessClient:
         payload = self._request("GET", "/api/puzzle/daily")
         return payload if isinstance(payload, dict) else {}
 
-    def next_puzzle(self, *, difficulty: str = "") -> dict[str, Any]:
+    def next_puzzle(
+        self,
+        *,
+        difficulty: str = "",
+        solved_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Fetch the next puzzle, avoiding recently played ones.
+
+        ``/api/puzzle/next`` has no "exclude" parameter, and the anonymous
+        endpoint can repeat a puzzle. The official batch/solve endpoint accepts
+        ``solutions: [{"id": ..., "win": true/false}]`` and answers with an
+        empty payload (``{"puzzles": [], "rounds": []}``) when the listed
+        puzzles are excluded from future selections, so we replay the solved
+        ids through it before requesting the next puzzle.
+        """
         normalized = normalize_puzzle_difficulty(difficulty)
         path = "/api/puzzle/next"
         if normalized:
             path += "?" + urllib.parse.urlencode({"difficulty": normalized})
+        if solved_ids:
+            try:
+                self._request(
+                    "POST",
+                    "/api/puzzle/batch/solve",
+                    body={
+                        "solutions": [
+                            {"id": puzzle_id, "win": True} for puzzle_id in solved_ids
+                        ]
+                    },
+                )
+            except LichessError:
+                # Excluding is best-effort; still return the next puzzle.
+                pass
         payload = self._request("GET", path)
         return payload if isinstance(payload, dict) else {}
 

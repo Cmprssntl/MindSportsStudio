@@ -134,6 +134,9 @@ class FakeLichessHandler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if self.path == "/api/puzzle/batch/solve":
+            self._send(200, {"puzzles": [], "rounds": []})
+            return
         if self.path.startswith("/api/board/game/") and self.path.endswith("/stream"):
             gid = self.path[len("/api/board/game/") : -len("/stream")].strip("/")
             events = self.__class__.stream_events.get(gid)
@@ -166,6 +169,9 @@ class FakeLichessHandler(BaseHTTPRequestHandler):
                     "color": "white",
                 },
             )
+            return
+        if self.path == "/api/puzzle/batch/solve":
+            self._send(200, {"puzzles": [], "rounds": []})
             return
         if self.path.startswith("/api/board/game/") and "/move/" in self.path:
             self._send(200, {"ok": True})
@@ -842,6 +848,50 @@ class LichessTests(unittest.TestCase):
         reloaded = ChessGame(ProfileStore(self.store.path))
         persisted = reloaded.handle({"op": "lichess_puzzle_stats"})["stats"]
         self.assertEqual(persisted, skipped["stats"])
+
+        # Resetting clears every counter and persists the empty state.
+        cleared = self.game.handle({"op": "reset_puzzle_stats"})["stats"]
+        self.assertEqual(cleared["successful_moves"], 0)
+        self.assertEqual(cleared["completed_count"], 0)
+        self.assertEqual(
+            ChessGame(ProfileStore(self.store.path)).handle({"op": "lichess_puzzle_stats"})[
+                "stats"
+            ],
+            cleared,
+        )
+
+    def test_puzzle_next_excludes_previously_served_puzzles(self) -> None:
+        from mindsports.backend.chess.session import PUZZLE_RECALL_LIMIT
+
+        self.game.handle({"op": "lichess_status", "token": "good-token"})
+        # puzzle1 (daily) -> puzzle2 (next): puzzle1 must be excluded on "next".
+        self.game.handle({"op": "lichess_puzzle", "mode": "daily"})
+        self.game.handle({"op": "lichess_puzzle", "mode": "next"})
+        solve_bodies = [
+            item["body"]
+            for item in FakeLichessHandler.requests
+            if item["path"] == "/api/puzzle/batch/solve"
+        ]
+        self.assertTrue(solve_bodies)
+        self.assertIn("puzzle1", solve_bodies[-1])
+        self.assertIn('"win":true', solve_bodies[-1].replace(" ", "").lower())
+
+        # One more fetch keeps the recall list bounded and deduplicated.
+        self.game.handle({"op": "lichess_puzzle", "mode": "next"})
+        solve_bodies = [
+            item["body"]
+            for item in FakeLichessHandler.requests
+            if item["path"] == "/api/puzzle/batch/solve"
+        ]
+        # The second fetch replays the whole recall list (both served puzzles).
+        self.assertIn("puzzle2", solve_bodies[-1])
+        self.assertIn("puzzle1", solve_bodies[-1])
+        self.assertLessEqual(
+            len(json.loads(solve_bodies[-1])["solutions"]), PUZZLE_RECALL_LIMIT
+        )
+        # The recall list itself still remembers both served puzzles.
+        self.assertIn("puzzle1", self.game._lichess_puzzle_solved_ids)
+        self.assertIn("puzzle2", self.game._lichess_puzzle_solved_ids)
 
 
 if __name__ == "__main__":

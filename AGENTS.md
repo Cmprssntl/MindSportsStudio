@@ -370,8 +370,13 @@ packages from `firmware/code` (`package-dir = {"" = "firmware/code"}`).
    to the account puzzle rating). Puzzle totals (successful/failed moves,
    completed/solved-without-answer/no-hint/no-wrong/perfect counts with rating
    averages, hints used, answers viewed, skipped count) persist in
-   `data/chess_profiles.json` (`ProfileStore.puzzle_stats`, profile op
-   `lichess_puzzle_stats`). Voice announcements speak explicit from/to squares
+   `data/chess_profiles.json` (`ProfileStore.puzzle_stats`, profile ops
+   `lichess_puzzle_stats` / `reset_puzzle_stats`); the stats panel lives on
+   the select screen under the career panel with a reset button. Fetching
+   puzzles replays recently served puzzle ids through
+   `POST /api/puzzle/batch/solve` so the Lichess selector stops repeating them
+   (`next_puzzle(solved_ids=...)`, `PUZZLE_RECALL_LIMIT`). Voice announcements
+   speak explicit from/to squares
    with Chinese rank numerals (`spokenMoveAnnouncement`) instead of raw SAN.
    Audio/announcements are played by the logic layer via `POST /api/audio/play`
    (see invariant 11), not browser Web Audio/SpeechSynthesis.

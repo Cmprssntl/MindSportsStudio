@@ -828,6 +828,10 @@ export class App {
       if (window.confirm("确定要重置生涯等级分、统计与历史记录吗？")) {
         await this.resetCareer();
       }
+    } else if (action === "reset-puzzle-stats") {
+      if (window.confirm("确定要重置谜题统计数据吗？此操作不可恢复。")) {
+        await this.resetPuzzleStats();
+      }
     } else if (action === "update-check") {
       await this.checkForUpdates();
     } else if (action === "update-install") {
@@ -1382,7 +1386,7 @@ export class App {
                 <span class="mode-icon">🧩</span>
                 <span>
                   <strong>Lichess 谜题</strong>
-                  <small>独立谜题页面：每日谜题与随机谜题，在本地棋盘上逐步解题${
+                  <small>独立谜题页面：按难度匹配 Lichess 谜题，在本地棋盘上逐步解题${
                     this.lichessValid
                       ? this.lichessAccount?.username
                         ? `（已连接 ${escapeHtml(this.lichessAccount.username)}）`
@@ -1408,6 +1412,7 @@ export class App {
           </section>
           <section class="career-overview" id="career-overview">
             ${this.careerOverviewHtml(this.options?.career, this.options?.history ?? [])}
+            ${this.puzzleStatsHtml()}
           </section>
         </main>
       </div>
@@ -2487,6 +2492,20 @@ export class App {
     }
   }
 
+  private async resetPuzzleStats(): Promise<void> {
+    try {
+      const result = await lichessProfile({ op: "reset_puzzle_stats" });
+      if (result.stats && typeof result.stats === "object") {
+        this.puzzleStats = result.stats as PuzzleStats;
+      }
+      if (this.screen === "select") this.renderSelect();
+      else if (this.screen === "lichess-puzzles") this.renderLichessPuzzles();
+      this.toast("谜题统计已重置", "info");
+    } catch (error) {
+      this.toast(`重置失败：${(error as Error).message}`, "error");
+    }
+  }
+
   private async installStockfish(): Promise<void> {
     if (this.installBusy) return;
     this.installBusy = true;
@@ -2578,11 +2597,9 @@ export class App {
     if (!(await this.closeActiveGame(true))) return;
     this.screen = "lichess-puzzles";
     this.renderLichessPuzzles();
-    const tasks: Array<Promise<void>> = [this.loadPuzzleStats()];
     if (this.lichessToken && !this.lichessValid && !this.lichessTokenBusy) {
-      tasks.push(this.refreshLichessStatus());
+      await this.refreshLichessStatus();
     }
-    await Promise.all(tasks);
   }
 
   private lichessPuzzleHeader(): string {
@@ -2592,7 +2609,7 @@ export class App {
           <span class="brand-mark small-mark">🧩</span>
           <div>
             <h2>Lichess 谜题</h2>
-            <div class="subtitle">独立谜题页面 · 按难度匹配练习与统计</div>
+            <div class="subtitle">独立谜题页面 · 按难度匹配练习</div>
           </div>
         </div>
         <div class="header-actions">
@@ -2654,17 +2671,22 @@ export class App {
     if (!stats) {
       return `
         <section class="panel">
-          <div class="panel-head"><h2>谜题统计</h2></div>
+          <div class="panel-head">
+            <h2>谜题统计</h2>
+          </div>
           <div class="muted small">正在读取谜题统计…</div>
         </section>
       `;
     }
     const avg = (value: number | null) => formatAverageRating(value);
     return `
-      <section class="panel">
+      <section class="panel puzzle-stats-panel">
         <div class="panel-head">
           <h2>谜题统计</h2>
-          <span class="muted small">本地累计数据</span>
+          <div class="panel-head-actions">
+            <span class="muted small">本地累计数据</span>
+            <button type="button" class="link-btn" data-app-action="reset-puzzle-stats">重置谜题统计</button>
+          </div>
         </div>
         <div class="puzzle-stats-grid">
           <div class="puzzle-stat-card">
@@ -2834,7 +2856,6 @@ export class App {
             </div>
             ${body}
           </section>
-          ${this.puzzleStatsHtml()}
         </main>
       </div>
     `;
@@ -2871,19 +2892,6 @@ export class App {
         };
         renderBoard(container, view);
       }
-    }
-  }
-
-  private async loadPuzzleStats(): Promise<void> {
-    try {
-      const result = await lichessProfile({ op: "lichess_puzzle_stats" });
-      if (result.stats && typeof result.stats === "object") {
-        this.puzzleStats = result.stats as PuzzleStats;
-      }
-    } catch {
-      // Puzzle stats are best-effort UI information.
-    } finally {
-      if (this.screen === "lichess-puzzles") this.renderLichessPuzzles();
     }
   }
 

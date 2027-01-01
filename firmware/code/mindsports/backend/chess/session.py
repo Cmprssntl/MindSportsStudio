@@ -144,6 +144,11 @@ def empty_career_stats() -> dict[str, Any]:
     }
 
 
+# Recently served puzzle ids replayed through /api/puzzle/batch/solve so the
+# Lichess selector stops repeating them (see LichessClient.next_puzzle).
+PUZZLE_RECALL_LIMIT = 30
+
+
 def empty_puzzle_stats() -> dict[str, int]:
     """Lifetime Lichess puzzle training counters (persisted in chess_profiles.json)."""
     return {
@@ -2712,6 +2717,7 @@ class ChessGame:
         self._lock = threading.RLock()
         self._on_event: Callable[[str, Any], None] | None = None
         self._lichess_puzzle_state: dict[str, Any] | None = None
+        self._lichess_puzzle_solved_ids: list[str] = []
         self._lichess_auth_cache: tuple[str, float, dict[str, Any]] | None = None
         self._restore_active_career()
 
@@ -3170,6 +3176,12 @@ class ChessGame:
     def _lichess_puzzle_stats(self) -> dict[str, Any]:
         return {"ok": True, "stats": self.store.puzzle_stats_view()}
 
+    def reset_puzzle_stats(self) -> dict[str, Any]:
+        with self.store._lock:
+            self.store.puzzle_stats = empty_puzzle_stats()
+            self.store._write()
+        return {"ok": True, "stats": self.store.puzzle_stats_view()}
+
     def _lichess_puzzle(self, payload: dict[str, Any]) -> dict[str, Any]:
         client, account = self._require_lichess()
         mode = str(payload.get("mode") or "next").lower()
@@ -3202,13 +3214,25 @@ class ChessGame:
         if mode == "daily":
             raw = client.daily_puzzle()
         else:
-            raw = client.next_puzzle(difficulty=resolved_difficulty)
+            raw = client.next_puzzle(
+                difficulty=resolved_difficulty,
+                solved_ids=self._lichess_puzzle_solved_ids,
+            )
         parsed = lichess.parse_puzzle(raw)
         previous = self._lichess_puzzle_state
         if previous is not None:
             old_solution = previous.get("solution") or []
             if int(previous.get("index", 0)) < len(old_solution):
                 self.store.record_puzzle_skip()
+        # Remember recently served puzzles so the selector stops repeating them.
+        new_id = str(parsed["id"])
+        recent = [
+            puzzle_id
+            for puzzle_id in self._lichess_puzzle_solved_ids
+            if puzzle_id != new_id
+        ]
+        recent.append(new_id)
+        self._lichess_puzzle_solved_ids = recent[-PUZZLE_RECALL_LIMIT:]
         self._lichess_puzzle_state = {
             "id": parsed["id"],
             "board": parsed["board"],
@@ -3460,6 +3484,8 @@ class ChessGame:
             return self._lichess_puzzle_hint(payload)
         if op == "lichess_puzzle_stats":
             return self._lichess_puzzle_stats()
+        if op == "reset_puzzle_stats":
+            return self.reset_puzzle_stats()
         raise ValueError(f"unknown profile op: {op!r}")
 
 

@@ -2202,6 +2202,12 @@ input[type="range"] {
   margin-top: 10px;
 }
 
+.panel-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 .puzzle-stat-card {
   display: flex;
   flex-direction: column;
