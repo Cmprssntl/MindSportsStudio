@@ -1149,6 +1149,7 @@ export class ChessGameView {
       legal,
       lastMove,
       hint,
+      hintSquare: null,
       replayArrow,
       captureSquare,
       checkSquare,

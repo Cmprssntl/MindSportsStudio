@@ -3004,9 +3004,6 @@ class ChessGame:
         *,
         wrong: bool = False,
         message: str = "",
-        last_move: dict[str, str] | None = None,
-        last_san: str | None = None,
-        last_capture: bool = False,
     ) -> dict[str, Any]:
         state = self._lichess_puzzle_state
         if state is None:
@@ -3031,9 +3028,9 @@ class ChessGame:
             "solved": solved,
             "wrong": wrong,
             "message": message,
-            "last_move": last_move,
-            "last_san": last_san,
-            "last_capture": bool(last_capture),
+            "last_move": state.get("last_move"),
+            "last_san": state.get("last_san"),
+            "last_capture": bool(state.get("last_capture")),
             "check": board.is_check(),
         }
 
@@ -3055,6 +3052,9 @@ class ChessGame:
             "themes": parsed.get("themes"),
             "plays": parsed.get("plays"),
             "game_id": parsed.get("game_id"),
+            "last_move": parsed.get("last_move"),
+            "last_san": None,
+            "last_capture": False,
         }
         return {"ok": True, "puzzle": self._lichess_puzzle_snapshot()}
 
@@ -3090,7 +3090,6 @@ class ChessGame:
                 "puzzle": self._lichess_puzzle_snapshot(
                     wrong=True,
                     message="这一步与谜题解法不符，请再试一次。",
-                    last_move=None,
                 ),
             }
         last_san = board.san(move)
@@ -3113,15 +3112,84 @@ class ChessGame:
                     "to": square_name(reply.to_square) or "",
                 }
         state["index"] = index
+        state["last_move"] = last_move
+        state["last_san"] = last_san
+        state["last_capture"] = bool(last_capture)
         solved = index >= len(solution)
         return {
             "ok": True,
             "puzzle": self._lichess_puzzle_snapshot(
                 message="谜题已完成！" if solved else "",
-                last_move=last_move,
-                last_san=last_san,
-                last_capture=last_capture,
             ),
+        }
+
+    def _lichess_puzzle_hint(self, payload: dict[str, Any]) -> dict[str, Any]:
+        self._require_lichess()
+        state = self._lichess_puzzle_state
+        if state is None:
+            raise ValueError("no active Lichess puzzle")
+        stage = str(payload.get("stage") or "piece").strip().lower()
+        if stage not in {"piece", "solution"}:
+            raise ValueError(f"invalid puzzle hint stage: {stage}")
+        board = state["board"]
+        solution = state["solution"]
+        index = int(state["index"])
+        if index >= len(solution):
+            return {
+                "ok": True,
+                "hint": {"stage": stage, "solved": True, "index": index},
+            }
+        chess = require_chess()
+        try:
+            move = chess.Move.from_uci(str(solution[index]))
+        except ValueError as exc:
+            raise ValueError("invalid puzzle solution") from exc
+        from_sq = square_name(move.from_square) or ""
+        to_sq = square_name(move.to_square) or ""
+        piece = board.piece_at(move.from_square)
+        piece_type = piece.symbol().lower() if piece is not None else ""
+        side = "white" if board.turn else "black"
+        if stage == "piece":
+            return {
+                "ok": True,
+                "hint": {
+                    "stage": "piece",
+                    "from": from_sq,
+                    "piece": piece_type,
+                    "color": side,
+                    "index": index,
+                    "solved": False,
+                },
+            }
+        temp = board.copy()
+        line: list[str] = []
+        first_san = ""
+        for offset in range(index, len(solution)):
+            try:
+                candidate = chess.Move.from_uci(str(solution[offset]))
+            except ValueError:
+                break
+            if candidate not in temp.legal_moves:
+                break
+            san = temp.san(candidate)
+            if offset == index:
+                first_san = san
+            line.append(san)
+            temp.push(candidate)
+        return {
+            "ok": True,
+            "hint": {
+                "stage": "solution",
+                "from": from_sq,
+                "to": to_sq,
+                "uci": str(solution[index]),
+                "san": first_san,
+                "line": line,
+                "piece": piece_type,
+                "color": side,
+                "index": index,
+                "solved": False,
+            },
         }
 
     def handle(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -3172,6 +3240,8 @@ class ChessGame:
             return self._lichess_puzzle(payload)
         if op == "lichess_puzzle_move":
             return self._lichess_puzzle_move(payload)
+        if op == "lichess_puzzle_hint":
+            return self._lichess_puzzle_hint(payload)
         raise ValueError(f"unknown profile op: {op!r}")
 
 

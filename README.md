@@ -40,6 +40,8 @@ MindSportsStudio/
 │                             # modified、pending.json、partition.json、version.json、installer.lock）
 ├── lib/                      # 随项目分发的外部包
 │   ├── chrome-headless-shell/  # Linux x86_64 无头 Chromium + 运行时库 + licenses/
+│   ├── espeak-ng/            # 开源中文语音引擎 eSpeak NG（GPLv3+，含 cmn 语音数据与 LICENSE）
+│   ├── sounds/sfx/           # 开源棋盘音效包（Lichess sfx，AGPLv3+，含 MP3/WAV 与 LICENSE）
 │   ├── stockfish/            # 本地提供的 Stockfish 19（gitignore）
 │   └── python/               # 可选随附 Python 运行时/依赖（含 python-chess）
 ├── firmware/                 # 单份固件载荷（仓库中）；运行时生成 firmware/A、firmware/B 两个槽
@@ -115,8 +117,8 @@ MindSportsStudio/
   开启后每次启动自动检查一次，有更新时提示）；手动检查始终反馈结果。
 - 着子确认：默认走子后先进入待确认状态，棋钟继续计时；点击棋钟旁的“确认”才完成着子并停钟，点击“撤销”可撤回未确认着子且不计入悔棋。通讯棋没有棋钟但也有确认/撤销按钮。设置中可开启 `auto_confirm_move` 自动确认。
 - 统一对局配置：生涯模式与自由模式使用同一套配置表单——最上方选择“本地对局 / Lichess 外部对弈（Token 未验证时禁用）”，下方依次为执棋、对手棋力、时间控制（通讯棋不限时 / 预设时间 / 自定义分钟与加秒），每个表单只有一个开始按钮。自由模式还提供可折叠的初始局面 FEN 高级选项。选择 Lichess 时，休闲赛与自由模式的对手固定为人类（进行中的 Lichess 对局，平台不允许机器作弊）。
-- Lichess 适配（可选）：在设置页填入并验证 Lichess API Token（保存在 `data/settings.json`，支持 Ctrl+V 粘贴）后，生涯模式（排位/休闲）与自由模式均可选择“本地对局”或“Lichess 外部对弈”。排位 Lichess 仅匹配 Lichess 电脑 AI，并按当前等级分自动选择 AI 等级（1–8 级参考评分约 960 / 1140 / 1360 / 1590 / 1800 / 2040 / 2360 / 2780），对局结果计入排位等级分与生涯统计；休闲 Lichess 附着进行中的 Lichess 对局，结果与详细统计仍计入“最近对局”但不改变等级分；自由模式外部对局不计入生涯数据。棋盘通过 Board API 状态流同步对手走子并支持走子确认、认输与和棋请求。Lichess 谜题作为独立页面位于选择页“设置”之前，可选择难度（任意/最容易/较容易/普通/较难/最难，作用于随机谜题）并提供每日/下一题按钮。Token 无效或未验证时外部对弈与谜题功能保持禁用。
-- 棋盘与音效：棋盘高亮当前选中格、合法着法/吃子、最后一步与将军（谜题棋盘同样支持），支持着法动画与回放箭头；棋局与谜题棋盘可播放走子/吃子/将军/结束音效并进行着法语音播报，可在国际象棋“设置 → 棋盘显示”中分别关闭（`board_sound_enabled`、`move_announce_enabled`，默认开启）。
+- Lichess 适配（可选）：在设置页填入并验证 Lichess API Token（保存在 `data/settings.json`，支持 Ctrl+V 粘贴）后，生涯模式（排位/休闲）与自由模式均可选择“本地对局”或“Lichess 外部对弈”。排位 Lichess 仅匹配 Lichess 电脑 AI，并按当前等级分自动选择 AI 等级（1–8 级参考评分约 960 / 1140 / 1360 / 1590 / 1800 / 2040 / 2360 / 2780），对局结果计入排位等级分与生涯统计；休闲 Lichess 附着进行中的 Lichess 对局，结果与详细统计仍计入“最近对局”但不改变等级分；自由模式外部对局不计入生涯数据。棋盘通过 Board API 状态流同步对手走子并支持走子确认、认输与和棋请求。Lichess 谜题作为独立页面位于选择页“设置”之前，可选择难度（任意/最容易/较容易/普通/较难/最难，作用于随机谜题）并提供每日/下一题按钮；谜题解析优先采用 Lichess 返回的 `puzzle.fen`（以及 `lastMove`），PGN+`initialPly` 仅作回退，并校验首步解法合法，确保谜题可解。谜题提示分两步：先“提示”高亮应移动的棋子，再显示“查看解答”按钮给出解答着法与后续解法行。Token 无效或未验证时外部对弈与谜题功能保持禁用。
+- 棋盘与音效：棋盘只保留对局/谜题一致的基本提示——选中格、合法着法、最后一步与将军，支持着法动画与回放箭头；棋局与谜题棋盘可播放走子/吃子/将军/结束音效并进行中文着法播报，可在国际象棋“设置 → 棋盘显示”中分别关闭（`board_sound_enabled`、`move_announce_enabled`，默认开启）。为避免无头 Chromium 静音/无 Web Audio 与 SpeechSynthesis 导致无声，前端通过 `POST /api/audio/play` 交给逻辑层：逻辑层用随项目分发的 `lib/espeak-ng` 合成中文语音，并用随项目分发的 Lichess `sfx` WAV 音效，经系统音频播放器（`pw-play` / `paplay` / `aplay` / `ffplay`）异步播放。
 
 ### 内置无头 Chromium 内核
 

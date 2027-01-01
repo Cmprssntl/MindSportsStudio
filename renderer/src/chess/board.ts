@@ -34,6 +34,7 @@ export interface BoardView {
   legal: LegalMove[];
   lastMove: { from: string; to: string } | null;
   hint: BoardArrow | null;
+  hintSquare?: string | null;
   replayArrow: BoardArrow | null;
   captureSquare: string | null;
   checkSquare: string | null;
@@ -231,6 +232,7 @@ export function renderBoard(container: HTMLElement, view: BoardView): void {
       if (view.interactive === false) classes.push("idle");
       if (square === lastFrom || square === lastTo) classes.push("last-move");
       if (square === view.selected) classes.push("selected");
+      if (square === view.hintSquare) classes.push("hint");
       if (legalTargets.has(square)) {
         classes.push("legal");
         if (legalCaptures.has(square) || pieces.has(square)) {

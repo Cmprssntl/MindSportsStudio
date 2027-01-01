@@ -416,3 +416,16 @@ export interface LichessPuzzle {
   last_capture?: boolean;
   check?: boolean;
 }
+
+export interface LichessPuzzleHint {
+  stage: "piece" | "solution";
+  from?: string;
+  to?: string;
+  uci?: string;
+  san?: string;
+  line?: string[];
+  piece?: string;
+  color?: "white" | "black";
+  index?: number;
+  solved?: boolean;
+}

@@ -386,18 +386,8 @@ def normalize_game(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def parse_puzzle(raw: Any) -> dict[str, Any]:
-    """Extract a solvable chess.Board + solution list from Lichess puzzle JSON."""
+def _puzzle_board_from_pgn(game_data: dict[str, Any], initial_ply: int):
     chess = require_chess()
-    if not isinstance(raw, dict):
-        raise LichessError("Lichess 谜题数据无效")
-    puzzle = raw.get("puzzle") if isinstance(raw.get("puzzle"), dict) else {}
-    game_data = raw.get("game") if isinstance(raw.get("game"), dict) else {}
-    puzzle_id = str(puzzle.get("id") or raw.get("id") or "").strip()
-    solution = [str(item).strip().lower() for item in (puzzle.get("solution") or []) if item]
-    if not puzzle_id or not solution:
-        raise LichessError("Lichess 谜题数据缺少 id 或解法")
-    initial_ply = int(puzzle.get("initialPly") or 0)
     board = chess.Board()
     pgn = str(game_data.get("pgn") or "").strip()
     if pgn:
@@ -409,6 +399,53 @@ def parse_puzzle(raw: Any) -> dict[str, Any]:
                 if index >= initial_ply:
                     break
                 board.push(move)
+    return board
+
+
+def _puzzle_solution_starts_legal(board, solution: list[str]) -> bool:
+    if not solution:
+        return False
+    chess = require_chess()
+    try:
+        first = chess.Move.from_uci(solution[0])
+    except ValueError:
+        return False
+    return first in board.legal_moves
+
+
+def parse_puzzle(raw: Any) -> dict[str, Any]:
+    """Extract a solvable chess.Board + solution list from Lichess puzzle JSON.
+
+    Modern Lichess puzzle payloads include ``puzzle.fen`` (the exact position
+    to solve) and ``puzzle.lastMove``. Older/compatible payloads only carry the
+    game PGN plus ``initialPly``. We prefer the explicit FEN, falling back to
+    the PGN replay only when the FEN is missing/invalid, and reject payloads
+    whose first solution move is not legal in the resulting position.
+    """
+    chess = require_chess()
+    if not isinstance(raw, dict):
+        raise LichessError("Lichess 谜题数据无效")
+    puzzle = raw.get("puzzle") if isinstance(raw.get("puzzle"), dict) else {}
+    game_data = raw.get("game") if isinstance(raw.get("game"), dict) else {}
+    puzzle_id = str(puzzle.get("id") or raw.get("id") or "").strip()
+    solution = [str(item).strip().lower() for item in (puzzle.get("solution") or []) if item]
+    if not puzzle_id or not solution:
+        raise LichessError("Lichess 谜题数据缺少 id 或解法")
+    initial_ply = int(puzzle.get("initialPly") or 0)
+
+    board = None
+    fen = str(puzzle.get("fen") or "").strip()
+    if fen:
+        try:
+            candidate = chess.Board(fen)
+        except ValueError:
+            candidate = None
+        if candidate is not None and _puzzle_solution_starts_legal(candidate, solution):
+            board = candidate
+    if board is None:
+        board = _puzzle_board_from_pgn(game_data, initial_ply)
+        if not _puzzle_solution_starts_legal(board, solution):
+            raise LichessError("Lichess 谜题数据无效：解法与初始局面不一致")
     return {
         "id": puzzle_id,
         "board": board,
@@ -417,6 +454,7 @@ def parse_puzzle(raw: Any) -> dict[str, Any]:
         "plays": puzzle.get("plays"),
         "themes": list(puzzle.get("themes") or []),
         "game_id": game_data.get("id") or puzzle.get("gameId"),
+        "last_move": _last_move(puzzle.get("lastMove") or raw.get("lastMove")),
     }
 
 

@@ -222,6 +222,33 @@ class BackendTests(unittest.TestCase):
         self.assertTrue(request_file.is_file())
         request_file.unlink()
 
+    def test_audio_status_and_settings_gate(self) -> None:
+        status, info = request_json(self.base + "/api/audio/status")
+        self.assertEqual(status, 200)
+        self.assertIn("move", info["sounds"])
+        self.assertIn("speech_engine", info)
+        request_json(
+            self.base + "/api/settings",
+            method="POST",
+            body={"board_sound_enabled": False, "move_announce_enabled": False},
+        )
+        status, sound = request_json(
+            self.base + "/api/audio/play",
+            method="POST",
+            body={"type": "sound", "name": "move"},
+        )
+        self.assertEqual(status, 200)
+        self.assertFalse(sound["queued"])
+        self.assertEqual(sound["reason"], "disabled")
+        status, speech = request_json(
+            self.base + "/api/audio/play",
+            method="POST",
+            body={"type": "announce", "text": "白方走 e四"},
+        )
+        self.assertEqual(status, 200)
+        self.assertFalse(speech["queued"])
+        self.assertEqual(speech["reason"], "disabled")
+
     def test_sigterm_cleans_runtime_file(self) -> None:
         self.proc.send_signal(signal.SIGTERM)
         self.assertEqual(self.proc.wait(timeout=5), 0)

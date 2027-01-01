@@ -46,6 +46,7 @@ import type {
   LichessAccount,
   LichessGame,
   LichessPuzzle,
+  LichessPuzzleHint,
   ProfileResponse,
   SessionView,
   SseMessage,
@@ -294,6 +295,8 @@ export class App {
   private lichessPuzzleBusy = false;
   private lichessPuzzle: LichessPuzzle | null = null;
   private lichessPuzzleSelected: string | null = null;
+  private lichessPuzzleHint: LichessPuzzleHint | null = null;
+  private lichessPuzzleHintBusy = false;
   private lichessPuzzleDifficulty = "";
   private lichessAiLevel = 2;
   private lichessAiColor = "random";
@@ -825,6 +828,10 @@ export class App {
       await this.loadLichessPuzzle(el.dataset.mode === "next" ? "next" : "daily");
     } else if (action === "lichess-puzzle-retry") {
       await this.loadLichessPuzzle(el.dataset.mode === "next" ? "next" : "daily");
+    } else if (action === "lichess-puzzle-hint") {
+      await this.requestLichessPuzzleHint("piece");
+    } else if (action === "lichess-puzzle-solution") {
+      await this.requestLichessPuzzleHint("solution");
     }
   }
 
@@ -2617,6 +2624,33 @@ export class App {
           ? puzzle.themes.map((theme) => escapeHtml(theme)).join(" · ")
           : "—";
       const checkText = puzzle.check ? " · 将军!" : "";
+      const hint = this.lichessPuzzleHint;
+      const hintBusy = this.lichessPuzzleHintBusy || busy;
+      const pieceName =
+        hint?.piece
+          ? PIECE_NAMES[hint.piece.toUpperCase()] ?? hint.piece
+          : "";
+      const hintColor = hint?.color ? sideLabel(hint.color) : sideLabel(puzzle.turn);
+      let hintText = "";
+      if (hint && hint.stage === "piece" && hint.from) {
+        hintText = `提示：移动 ${escapeHtml(hintColor)}${escapeHtml(pieceName)}（${escapeHtml(hint.from)}）`;
+      } else if (hint && hint.stage === "solution") {
+        const line = (hint.line ?? []).map((item) => escapeHtml(item)).join(" ");
+        const coordinates =
+          hint.from && hint.to ? `（${escapeHtml(hint.from)}→${escapeHtml(hint.to)}）` : "";
+        hintText = `解答：${line || escapeHtml(hint.san ?? "")}${coordinates}`;
+      }
+      const hintButtons = puzzle.solved
+        ? ""
+        : !hint
+          ? `<button type="button" class="secondary small" data-app-action="lichess-puzzle-hint" ${
+              hintBusy ? "disabled" : ""
+            }>${this.lichessPuzzleHintBusy ? "提示中…" : "提示"}</button>`
+          : hint.stage === "piece"
+            ? `<button type="button" class="primary small" data-app-action="lichess-puzzle-solution" ${
+                hintBusy ? "disabled" : ""
+              }>${this.lichessPuzzleHintBusy ? "载入解答中…" : "查看解答"}</button>`
+            : "";
       body = `
         <div class="lichess-puzzle-meta">
           <span class="badge accent">谜题 ${escapeHtml(puzzle.id)}</span>
@@ -2632,7 +2666,13 @@ export class App {
               ? "谜题已完成！"
               : `你的回合（${escapeHtml(sideLabel(puzzle.turn))}）${checkText} · 在棋盘上走出答案`
           }</div>
+          <div class="status-actions">${hintButtons}</div>
         </div>
+        ${
+          hintText
+            ? `<div class="notice puzzle-hint-notice">${hintText}</div>`
+            : ""
+        }
         ${
           puzzle.message
             ? `<div class="notice ${puzzle.wrong ? "warning" : ""}">${escapeHtml(
@@ -2686,6 +2726,9 @@ export class App {
           puzzle.check && kings[puzzle.turn] ? kings[puzzle.turn] : null;
         const captureSquare =
           puzzle.last_capture && puzzle.last_move ? puzzle.last_move.to : null;
+        const hint = this.lichessPuzzleHint;
+        const hintSquare =
+          hint && !puzzle.solved && hint.from ? hint.from : null;
         const view: BoardView = {
           pieces,
           flipped: puzzle.turn === "black",
@@ -2693,6 +2736,7 @@ export class App {
           legal: puzzle.solved ? [] : puzzle.legal,
           lastMove: puzzle.last_move,
           hint: null,
+          hintSquare,
           replayArrow: null,
           captureSquare,
           checkSquare,
@@ -2714,6 +2758,8 @@ export class App {
     }
     this.lichessPuzzleBusy = true;
     this.lichessPuzzleSelected = null;
+    this.lichessPuzzleHint = null;
+    this.lichessPuzzleHintBusy = false;
     if (this.screen === "lichess-puzzles") this.renderLichessPuzzles();
     try {
       const result = await lichessProfile({
@@ -2759,6 +2805,7 @@ export class App {
           next.id !== puzzle.id ||
           Number(next.index ?? 0) > Number(puzzle.index ?? 0);
         if (progressed && !next.wrong) {
+          this.lichessPuzzleHint = null;
           const sound = next.solved
             ? "end"
             : next.check
@@ -2781,6 +2828,29 @@ export class App {
       this.toast(`提交谜题着法失败：${(error as Error).message}`, "error");
     } finally {
       this.lichessPuzzleBusy = false;
+      if (this.screen === "lichess-puzzles") this.renderLichessPuzzles();
+    }
+  }
+
+  private async requestLichessPuzzleHint(
+    stage: "piece" | "solution",
+  ): Promise<void> {
+    const puzzle = this.lichessPuzzle;
+    if (!puzzle || puzzle.solved || this.lichessPuzzleHintBusy) return;
+    this.lichessPuzzleHintBusy = true;
+    if (this.screen === "lichess-puzzles") this.renderLichessPuzzles();
+    try {
+      const result = await lichessProfile({
+        op: "lichess_puzzle_hint",
+        stage,
+      });
+      if (result.hint && typeof result.hint === "object") {
+        this.lichessPuzzleHint = result.hint as LichessPuzzleHint;
+      }
+    } catch (error) {
+      this.toast(`获取谜题提示失败：${(error as Error).message}`, "error");
+    } finally {
+      this.lichessPuzzleHintBusy = false;
       if (this.screen === "lichess-puzzles") this.renderLichessPuzzles();
     }
   }

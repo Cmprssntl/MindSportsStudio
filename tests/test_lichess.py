@@ -106,6 +106,8 @@ class FakeLichessHandler(BaseHTTPRequestHandler):
                         "rating": 1234,
                         "plays": 42,
                         "initialPly": 6,
+                        "fen": "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4",
+                        "lastMove": "g8f6",
                         "themes": ["mateIn1", "backRankMate"],
                         "solution": ["h5f7"],
                     },
@@ -600,9 +602,32 @@ class LichessTests(unittest.TestCase):
         self.assertEqual(puzzle["solution_length"], 1)
         self.assertFalse(puzzle["solved"])
         self.assertIn("white", puzzle["turn"])
+        self.assertEqual(puzzle["last_move"], {"from": "g8", "to": "f6"})
+        self.assertTrue(
+            puzzle["fen"].startswith(
+                "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w"
+            )
+        )
         self.assertTrue(any(move["uci"] == "h5f7" for move in puzzle["legal"]))
         # The solution must not be exposed in the response.
         self.assertNotIn("solution", puzzle)
+
+        piece_hint = self.game.handle({"op": "lichess_puzzle_hint"})["hint"]
+        self.assertEqual(piece_hint["stage"], "piece")
+        self.assertEqual(piece_hint["from"], "h5")
+        self.assertEqual(piece_hint["piece"], "q")
+        self.assertEqual(piece_hint["color"], "white")
+        self.assertNotIn("san", piece_hint)
+        self.assertNotIn("line", piece_hint)
+
+        solution_hint = self.game.handle(
+            {"op": "lichess_puzzle_hint", "stage": "solution"}
+        )["hint"]
+        self.assertEqual(solution_hint["stage"], "solution")
+        self.assertEqual(solution_hint["from"], "h5")
+        self.assertEqual(solution_hint["to"], "f7")
+        self.assertTrue(solution_hint["san"].startswith("Qxf7"))
+        self.assertEqual(solution_hint["line"], [solution_hint["san"]])
 
         wrong = self.game.handle(
             {"op": "lichess_puzzle_move", "move": "d2d4"}
@@ -623,6 +648,58 @@ class LichessTests(unittest.TestCase):
             "puzzle"
         ]
         self.assertEqual(next_puzzle["id"], "puzzle2")
+
+    def test_parse_puzzle_prefers_explicit_fen_over_pgn(self) -> None:
+        from mindsports.backend.chess import lichess
+
+        fen = "8/p2Q1pp1/1p2p2p/4q3/2k5/P6P/KPP5/8 w - - 1 1"
+        parsed = lichess.parse_puzzle(
+            {
+                "game": {"id": "g1", "pgn": "1. a3 a6 2. b3 b6"},
+                "puzzle": {
+                    "id": "p1",
+                    "fen": fen,
+                    "lastMove": "c4b4",
+                    "initialPly": 4,
+                    "solution": ["b2b3", "c4c5", "b3b4", "c5c4", "d7d3"],
+                    "themes": ["endgame"],
+                },
+            }
+        )
+        self.assertEqual(parsed["board"].fen(), fen)
+        self.assertEqual(parsed["last_move"], {"from": "c4", "to": "b4"})
+        self.assertTrue(parsed["solution"][0] == "b2b3")
+        first = lichess.require_chess().Move.from_uci(parsed["solution"][0])
+        self.assertIn(first, parsed["board"].legal_moves)
+
+    def test_parse_puzzle_falls_back_to_pgn_and_rejects_unsolvable(self) -> None:
+        from mindsports.backend.chess import lichess
+
+        parsed = lichess.parse_puzzle(
+            {
+                "game": {"id": "g2", "pgn": PUZZLE_PGN},
+                "puzzle": {
+                    "id": "p2",
+                    "initialPly": 6,
+                    "solution": ["h5f7"],
+                    "themes": ["mateIn1"],
+                },
+            }
+        )
+        chess = lichess.require_chess()
+        self.assertEqual(parsed["board"].fen().split()[0], "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR")
+        self.assertIn(chess.Move.from_uci("h5f7"), parsed["board"].legal_moves)
+        with self.assertRaises(lichess.LichessError):
+            lichess.parse_puzzle(
+                {
+                    "game": {"id": "g3", "pgn": "1. a3 a6"},
+                    "puzzle": {
+                        "id": "p3",
+                        "initialPly": 2,
+                        "solution": ["h5f7"],
+                    },
+                }
+            )
 
     def test_puzzle_next_supports_difficulty(self) -> None:
         self.game.handle({"op": "lichess_status", "token": "good-token"})

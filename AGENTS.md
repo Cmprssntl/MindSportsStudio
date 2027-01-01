@@ -26,7 +26,8 @@ relative `renderer/dist`, `lib`, `engines` or home-directory paths.
 ```
 bin/        守护进程可执行文件（入口）与状态文件：
               daemon.lock、当前固件 hash、modified 标记、pending、分区信息、版本信息
-lib/        Python 运行时/依赖（含 python-chess）、Chromium headless shell、Stockfish 等外部包
+lib/        Python 运行时/依赖（含 python-chess）、Chromium headless shell、
+            eSpeak NG 语音引擎、Lichess 开源音效包、Stockfish 等外部包
 firmware/   仓库内单份固件载荷：
               code/       boot.py 与第一方 Python 代码
               resources/  图片、HTML、渲染构建产物等静态资源
@@ -355,13 +356,24 @@ packages from `firmware/code` (`package-dir = {"" = "firmware/code"}`).
    writes `tmp/runtime/exit.request`. The renderer board
    (`renderer/src/chess/board.ts`) draws SVG pieces from `renderer/public/pieces/`
    (copied to `firmware/resources/renderer/pieces/` on build), animations,
-   arrows, badges and promotion picker; replay is display-only.
+   arrows, badges and promotion picker; replay is display-only. Board cues stay
+   to the basic synchronized set (selected square, legal moves, last move,
+   check); puzzle hints follow a two-stage flow via profile op
+   `lichess_puzzle_hint` (`stage: "piece"` highlights the piece to move,
+   `stage: "solution"` returns `from`/`to`/`san`/`line` for the “查看解答”
+   button). Lichess puzzle parsing prefers `puzzle.fen`/`puzzle.lastMove` and
+   only falls back to PGN+`initialPly`, rejecting unsolvable payloads.
+   Audio/announcements are played by the logic layer via `POST /api/audio/play`
+   (see invariant 11), not browser Web Audio/SpeechSynthesis.
 5. **Renderer API:** `GET /api/health`, `GET /api/catalog`,
    `GET /api/games/<id>/options`, `POST /api/games/<id>/sessions`,
    `POST /api/games/<id>/profiles` (game-specific ops such as chess engine
    add/remove/measure/install), `GET /api/sessions/<id>`,
    `POST /api/sessions/<id>/actions`, `DELETE /api/sessions/<id>`,
    `GET /api/events` (SSE), `GET/POST /api/settings`,
+   `GET /api/audio/status`, `POST /api/audio/play` (`type: "sound"` with
+   `name`, or `type: "announce"` with `text`; honours the sound/announcement
+   setting gates and stays available while `data.freeze` exists),
    `GET /api/app/update|/status`, `POST /api/app/update/check|install`,
    `POST /api/app/exit`, plus static `/lang/<file>` for editable translations.
    Keep JSON shapes in sync with `renderer/src/types.ts` and `renderer/src/chess/`.
@@ -387,7 +399,8 @@ packages from `firmware/code` (`package-dir = {"" = "firmware/code"}`).
    downloads/extractions/backups/test-data. `data/` holds user data and `data/lang/`.
    Env overrides: `MINDSPORTS_ROOT`, `MINDSPORTS_DATA_DIR`, `MINDSPORTS_RUNTIME_DIR`,
    `MINDSPORTS_TMP_DIR`, `MINDSPORTS_STATE_DIR`, `MINDSPORTS_LANG_DIR`,
-   `MINDSPORTS_PYTHON`, `MINDSPORTS_GITHUB_API_URL` (tests).
+   `MINDSPORTS_PYTHON`, `MINDSPORTS_GITHUB_API_URL` (tests),
+   `MINDSPORTS_AUDIO_PLAYER`, `MINDSPORTS_DISABLE_AUDIO` (tests/overrides).
 8. **Chromium discovery** is `MINDSPORTS_CHROMIUM` override then bundled
    `lib/chrome-headless-shell` then system binaries (`browser.find_chromium()`);
    extra flags via `MINDSPORTS_CHROMIUM_ARGS`.
@@ -438,6 +451,15 @@ packages from `firmware/code` (`package-dir = {"" = "firmware/code"}`).
     at distribution root (not inside firmware slots). `data/lang/<BCP47>.json` are
     user-editable translations served at `/lang/<file>`; never write user data or
     build output into firmware payload.
+11. **Local audio/announcements:** `mindsports/audio.py` resolves assets through
+    `paths.bundled_sounds_dir()` (`lib/sounds/sfx/` Lichess `sfx` pack, AGPLv3+,
+    WAVs pre-converted) and `paths.bundled_speech_dir()` (`lib/espeak-ng/` eSpeak
+    NG binary + `libespeak-ng` + `espeak-ng-data`, GPLv3+; cmn Mandarin voice).
+    A single daemon worker thread synthesizes announcements to
+    `tmp/runtime/audio/` (deleted after playback) and plays through the first
+    working system player from `pw-play`/`paplay`/`aplay`/`ffplay`. Headless
+    Chromium no longer gets `--mute-audio`, but gameplay audio relies on the
+    backend endpoint so it works even when browser audio/speech is unavailable.
 
 ## Testing gotchas
 
@@ -462,6 +484,9 @@ packages from `firmware/code` (`package-dir = {"" = "firmware/code"}`).
   `licenses/` + `README.md`/`VERSION`); `lib/stockfish` stays locally
   provisioned/gitignored. Keep browser provenance, license files and
   `CHROME_HEADLESS_SHELL_VERSION` in sync when updating the vendored build.
+- `tests/test_audio.py` covers bundled sound/announcement jobs with a fake audio
+  player (including eSpeak NG synthesis and temp cleanup); `tests/test_backend.py`
+  covers the audio status endpoint and settings gating.
 - `tests/test_ota.py` covers version ordering/selection, package install/rollback,
   restore ordering, hash exclusions, safe ZIP extraction, and the service installer
   subprocess flow (with a local HTTP release server). Daemon integration tests use

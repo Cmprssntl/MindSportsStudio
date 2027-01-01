@@ -17,11 +17,16 @@ firmware/B/
 tmp/*
 !tmp/.gitkeep
 
-# Bundled external packages: Chromium shell is shipped; Stockfish stays local
+# Bundled external packages: Chromium shell, eSpeak NG and board sounds are
+# shipped; Stockfish stays local
 lib/*
 !lib/.gitkeep
 !lib/chrome-headless-shell/
 !lib/chrome-headless-shell/**
+!lib/espeak-ng/
+!lib/espeak-ng/**
+!lib/sounds/
+!lib/sounds/**
 
 # Persistent daemon/OTA state in bin (launcher binaries are local artifacts)
 bin/*

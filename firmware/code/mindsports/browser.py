@@ -146,7 +146,6 @@ def build_chromium_args(
             app_url,
             *common,
             "--hide-scrollbars",
-            "--mute-audio",
             "--window-size=1280,800",
             "--disable-gpu",
             # Ubuntu 23.10+ AppArmor often blocks unprivileged user namespaces,

@@ -357,45 +357,23 @@ button.link-btn {
 }
 
 .square.last-move::before {
-  background: rgba(246, 208, 64, 0.46);
+  background: rgba(155, 199, 0, 0.412);
   opacity: 1;
 }
 
 .square.selected::before {
-  background: rgba(56, 189, 248, 0.56);
-  box-shadow: inset 0 0 0 max(3px, 0.42cqw) rgba(14, 165, 233, 0.95);
+  background: rgba(20, 85, 30, 0.502);
   opacity: 1;
-}
-
-.square.selected .piece {
-  filter: drop-shadow(0 0 0.7cqw rgba(14, 165, 233, 0.9));
 }
 
 .square.in-check::before {
   background: radial-gradient(
     circle at center,
-    rgba(239, 68, 68, 0.94) 0%,
-    rgba(220, 38, 38, 0.66) 42%,
-    rgba(220, 38, 38, 0.18) 72%,
-    rgba(220, 38, 38, 0) 100%
+    rgba(255, 0, 0, 0.59) 0%,
+    rgba(255, 0, 0, 0.42) 35%,
+    rgba(255, 0, 0, 0) 70%
   );
-  box-shadow: inset 0 0 0 max(3px, 0.38cqw) rgba(220, 38, 38, 0.85);
   opacity: 1;
-  animation: check-pulse 1.05s ease-in-out infinite;
-}
-
-.square.in-check .piece {
-  filter: drop-shadow(0 0 0.8cqw rgba(239, 68, 68, 0.95));
-}
-
-@keyframes check-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.72;
-  }
 }
 
 .square.capture-target::before {
@@ -414,11 +392,11 @@ button.link-btn {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 32%;
-  height: 32%;
+  width: 30%;
+  height: 30%;
   transform: translate(-50%, -50%);
   border-radius: 50%;
-  background: rgba(20, 85, 30, 0.42);
+  background: rgba(20, 85, 30, 0.196);
   z-index: 3;
   pointer-events: none;
 }
@@ -433,9 +411,9 @@ button.link-btn {
   background: radial-gradient(
     circle at center,
     transparent 0%,
-    transparent 75%,
-    rgba(20, 85, 30, 0.55) 78%,
-    rgba(20, 85, 30, 0.55) 100%
+    transparent 77%,
+    rgba(20, 85, 0, 0.3) 80%,
+    rgba(20, 85, 0, 0.3) 100%
   );
 }
 
@@ -655,6 +633,17 @@ button.link-btn {
   justify-content: space-between;
   gap: 10px;
   min-height: 28px;
+}
+
+.status-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.puzzle-hint-notice {
+  margin-top: 10px;
 }
 
 .game-status {

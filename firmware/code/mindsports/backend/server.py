@@ -16,6 +16,7 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 
 from .. import __version__
+from .. import audio as board_audio
 from ..control import request_daemon
 from ..paths import data_dir, ensure_runtime_dir, lang_dir, renderer_dist_dir
 from .registry import GameService, default_service
@@ -113,6 +114,9 @@ class BackendHandler(BaseHTTPRequestHandler):
         if path == "/api/settings":
             self._send_json(HTTPStatus.OK, self._read_settings())
             return
+        if path == "/api/audio/status":
+            self._send_json(HTTPStatus.OK, board_audio.backend_info())
+            return
         if path in {"/api/app/update", "/api/app/update/status"}:
             try:
                 payload = request_daemon(self.server.runtime_dir, "GET", "/status", timeout=5.0)
@@ -169,7 +173,12 @@ class BackendHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"ok": True})
             return
         if (
-            path not in {"/api/app/update/check", "/api/app/update/install"}
+            path
+            not in {
+                "/api/app/update/check",
+                "/api/app/update/install",
+                "/api/audio/play",
+            }
             and (self.server.runtime_dir / "data.freeze").exists()
         ):
             self._send_json(
@@ -189,6 +198,35 @@ class BackendHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
                 return
             self._send_json(HTTPStatus.OK, current)
+            return
+        if path == "/api/audio/play":
+            payload = body if isinstance(body, dict) else {}
+            kind = str(payload.get("type") or "").strip().lower()
+            settings = self._read_settings()
+            if kind in {"announce", "speech", "speak"}:
+                if settings.get("move_announce_enabled") is False:
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {"ok": True, "queued": False, "reason": "disabled"},
+                    )
+                    return
+                result = board_audio.submit_announcement(str(payload.get("text") or ""))
+            else:
+                name = str(payload.get("name") or payload.get("kind") or "").strip()
+                if settings.get("board_sound_enabled") is False:
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {"ok": True, "queued": False, "reason": "disabled"},
+                    )
+                    return
+                result = board_audio.submit_sound(name)
+            if not result.get("ok", False) and result.get("reason") in {
+                "unknown sound",
+                "empty announcement",
+            }:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": result["reason"]})
+                return
+            self._send_json(HTTPStatus.OK, result)
             return
         if path == "/api/app/update/check":
             payload = body if isinstance(body, dict) else {}

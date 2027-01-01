@@ -97,6 +97,16 @@ def bundled_stockfish_dir() -> Path:
     return lib_dir() / "stockfish"
 
 
+def bundled_sounds_dir() -> Path:
+    """Open-source board sound effects (Lichess ``sfx`` pack)."""
+    return lib_dir() / "sounds" / "sfx"
+
+
+def bundled_speech_dir() -> Path:
+    """Bundled eSpeak NG binary, shared library and voice data."""
+    return lib_dir() / "espeak-ng"
+
+
 def bin_dir() -> Path:
     """Persistent daemon/OTA state directory (``bin/`` by default)."""
     override = os.environ.get("MINDSPORTS_STATE_DIR", "").strip()
