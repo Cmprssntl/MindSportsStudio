@@ -412,4 +412,7 @@ export interface LichessPuzzle {
   wrong: boolean;
   message: string;
   last_move: { from: string; to: string } | null;
+  last_san?: string | null;
+  last_capture?: boolean;
+  check?: boolean;
 }

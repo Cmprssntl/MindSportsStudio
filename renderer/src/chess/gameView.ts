@@ -1,10 +1,12 @@
 import { sendAction } from "../api";
+import { announceBoardMove, playBoardSound } from "../audio";
 import {
   ANNOTATION_LABELS,
   escapeHtml,
   formatClock,
   formatCp,
   otherColor,
+  PIECE_NAMES,
   reasonLabel,
   sideLabel,
   TIME_CATEGORY_LABELS,
@@ -42,6 +44,20 @@ export interface GameViewCallbacks {
 
 const FILES = ["a", "b", "c", "d", "e", "f", "g", "h"];
 
+function moveAnnouncement(move: MoveRecord): string {
+  const side = move.color === "white" ? "白方" : "黑方";
+  const check = move.check ? "，将军" : "";
+  if (move.castle === "kingside") return `${side}王翼易位${check}`;
+  if (move.castle === "queenside") return `${side}后翼易位${check}`;
+  const piece = PIECE_NAMES[(move.piece ?? "P").toUpperCase()] ?? "兵";
+  if (move.promotion) {
+    const promoted = PIECE_NAMES[move.promotion.toUpperCase()] ?? move.promotion;
+    return `${side}兵升变为${promoted}，${move.san}${check}`;
+  }
+  const action = move.capture ? `吃 ${move.san}` : `走 ${move.san}`;
+  return `${side}${piece}${action}${check}`;
+}
+
 function fileIndex(square: string): number {
   return FILES.indexOf(square[0] ?? "a");
 }
@@ -70,6 +86,8 @@ export class ChessGameView {
   private clockTimer: number | null = null;
   private destroyed = false;
   private autoConfirmMove = false;
+  private boardSoundEnabled = true;
+  private moveAnnounceEnabled = true;
 
   private layoutEl!: HTMLElement;
   private boardEl!: HTMLElement;
@@ -109,6 +127,8 @@ export class ChessGameView {
     callbacks: GameViewCallbacks,
     animationDurationMs = 400,
     autoConfirmMove = false,
+    boardSoundEnabled = true,
+    moveAnnounceEnabled = true,
   ) {
     this.container = container;
     this.options = options;
@@ -116,6 +136,8 @@ export class ChessGameView {
     this.callbacks = callbacks;
     this.animationDurationMs = Math.max(0, Math.round(animationDurationMs));
     this.autoConfirmMove = autoConfirmMove;
+    this.boardSoundEnabled = boardSoundEnabled;
+    this.moveAnnounceEnabled = moveAnnounceEnabled;
   }
 
   setAnimationDuration(ms: number): void {
@@ -125,6 +147,11 @@ export class ChessGameView {
   setAutoConfirmMove(enabled: boolean): void {
     this.autoConfirmMove = enabled;
     if (!this.destroyed) this.renderState();
+  }
+
+  setAudioOptions(soundEnabled: boolean, announceEnabled: boolean): void {
+    this.boardSoundEnabled = soundEnabled;
+    this.moveAnnounceEnabled = announceEnabled;
   }
 
   get activeSessionId(): string {
@@ -540,9 +567,30 @@ export class ChessGameView {
     const fenChanged = view.state.fen !== prev.fen;
     const movesChanged = view.state.moves.length !== prev.moves.length;
     const wasOver = prev.game_over;
+    const newMoves =
+      !allowReset && view.state.moves.length > prev.moves.length
+        ? view.state.moves.slice(prev.moves.length)
+        : [];
     let animation: BoardAnimation | null = null;
     if (!allowReset && fenChanged && view.state.moves.length > prev.moves.length) {
       animation = this.buildAnimation(prev, view.state);
+    }
+    if (newMoves.length > 0) {
+      const lastMove = newMoves[newMoves.length - 1];
+      const sound: "move" | "capture" | "check" | "end" = view.state.game_over
+        ? "end"
+        : lastMove.check
+          ? "check"
+          : lastMove.capture
+            ? "capture"
+            : "move";
+      playBoardSound(sound, this.boardSoundEnabled);
+      announceBoardMove(
+        newMoves.map((move) => moveAnnouncement(move)).join("，"),
+        this.moveAnnounceEnabled,
+      );
+    } else if (view.state.game_over && !wasOver && !allowReset) {
+      playBoardSound("end", this.boardSoundEnabled);
     }
     if (fenChanged) {
       this.selectedSquare = null;
@@ -659,7 +707,6 @@ export class ChessGameView {
       const resetView =
         action.type === "rematch" ||
         action.type === "undo" ||
-        action.type === "confirm_move" ||
         action.type === "cancel_move";
       this.updateSession(view, resetView);
       return true;
@@ -1074,8 +1121,13 @@ export class ChessGameView {
         }
       }
     } else {
-      if (state.in_check) {
+      if (state.in_check || state.check) {
         checkSquare = kingsFromPieces(state.pieces)[state.turn];
+      }
+      if (state.pending_move?.capture) {
+        captureSquare = state.pending_move.capture_square ?? state.pending_move.to;
+      } else if (state.last_move?.capture) {
+        captureSquare = state.last_move.capture_square ?? state.last_move.to;
       }
       if (state.hint && state.hint_allowed) {
         hint = { from: state.hint.from, to: state.hint.to, kind: "hint" };

@@ -298,11 +298,17 @@ packages from `firmware/code` (`package-dir = {"" = "firmware/code"}`).
    ops `lichess_status`/`lichess_games`/`lichess_challenge_ai`/`lichess_move`/
    `lichess_resign`/`lichess_puzzle`/`lichess_puzzle_move` backed by
    `backend/chess/lichess.py` (`MINDSPORTS_LICHESS_API_URL` test override).
-   Lichess has no standalone games page: career (both ranked and casual) and
-   sandbox setup offer a “本地对局 / Lichess 外部对弈” source that starts a
-   session with `external:"lichess"` plus `lichess_game_id` (attach an ongoing
-   game, allowed in casual/sandbox) or `lichess_challenge` (challenge Lichess
-   AI). Such sessions are implemented by `backend/chess/external.py`
+   Career (ranked/casual) and sandbox setup share one unified form: the top
+   `.cselect` chooses “本地对局 / Lichess 外部对弈” (Lichess option disabled
+   until the token is validated), followed by 执棋, 对手棋力 and 时间控制
+   (通讯棋不限时 / presets / 自定义 minutes+increment inputs). A single primary
+   start button is rendered per form. Lichess has no standalone games page:
+   selecting Lichess uses an `external:"lichess"` session with
+   `lichess_game_id` (attach an ongoing game) or `lichess_challenge` (challenge
+   Lichess AI; ranked only, level forced from the player's rating). Casual and
+   sandbox Lichess opponents are human-only (attach ongoing Lichess games; UI
+   does not offer Lichess AI there, matching the platform anti-cheating rule).
+   Such sessions are implemented by `backend/chess/external.py`
    (`LichessBoardSession`), expose the regular `snapshot()`/`apply()` protocol
    with `external:true`, sync moves/status/clocks through the Board API NDJSON
    stream, and support staged confirm/cancel, move, resign and draw. Career
@@ -314,11 +320,17 @@ packages from `firmware/code` (`package-dir = {"" = "firmware/code"}`).
    history/detailed stats without changing rating; sandbox external games stay
    out of career history. External sessions are not persisted as
    `active_career`. Lichess puzzles remain a standalone page on the chess
-   select screen immediately before 设置, and both external play and puzzles
-   stay disabled until the token is validated. The Tk user layer
-   (`frontend/window.py`) forwards Ctrl+V / Shift+Insert from the Tk clipboard
-   via `Input.insertText`, plus Ctrl+C/X/A, so inputs such as the token field
-   support paste.
+   select screen immediately before 设置, with a difficulty `.cselect`
+   (`easiest/easier/normal/harder/hardest`, passed to `/api/puzzle/next`) and a
+   single set of daily/next buttons; both external play and puzzles stay
+   disabled until the token is validated. Board rendering highlights selected
+   squares, legal targets/captures, last move, checks (also in puzzles) and
+   replays. Both game and puzzle boards play move/capture/check/end sounds and
+   optional Chinese move announcements via `renderer/src/audio.ts`; settings
+   `board_sound_enabled` and `move_announce_enabled` (default true) toggle them.
+   The Tk user layer (`frontend/window.py`) forwards Ctrl+V / Shift+Insert from
+   the Tk clipboard via `Input.insertText`, plus Ctrl+C/X/A, so inputs such as
+   the token field support paste.
    ACPL (`avg_cp_loss`) averages each move's
    optimal-solution evaluation gap (`loss_cp` = max(0, optimal POV eval −
    post-move POV eval)) and is recomputed for career and sandbox games when
@@ -334,7 +346,8 @@ packages from `firmware/code` (`package-dir = {"" = "firmware/code"}`).
    `--ui-scale`, default 110%), `auto_check_update` (default off) and manual
    update check/install. Chess settings keep engine management + board annotation
    preference + move animation duration (`animation_ms`, options 0/200/400/650/900,
-   default 400). Settings persist via `GET/POST /api/settings` to
+   default 400) + sound/announcement toggles. Settings persist via
+   `GET/POST /api/settings` to
    `<data>/settings.json`; `localStorage` is fallback. Board animation defers
    snapshots arriving mid-animation, ignores stale responses, animates queued moves
    sequentially; captures fade out at landing. Native `<select>` is avoided

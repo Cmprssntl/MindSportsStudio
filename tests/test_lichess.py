@@ -112,7 +112,7 @@ class FakeLichessHandler(BaseHTTPRequestHandler):
                 },
             )
             return
-        if self.path == "/api/puzzle/next":
+        if self.path.startswith("/api/puzzle/next"):
             self._send(
                 200,
                 {
@@ -623,6 +623,29 @@ class LichessTests(unittest.TestCase):
             "puzzle"
         ]
         self.assertEqual(next_puzzle["id"], "puzzle2")
+
+    def test_puzzle_next_supports_difficulty(self) -> None:
+        self.game.handle({"op": "lichess_status", "token": "good-token"})
+        loaded = self.game.handle(
+            {"op": "lichess_puzzle", "mode": "next", "difficulty": "harder"}
+        )
+        self.assertEqual(loaded["puzzle"]["id"], "puzzle2")
+        request = next(
+            item
+            for item in FakeLichessHandler.requests
+            if item["path"].startswith("/api/puzzle/next")
+        )
+        self.assertIn("difficulty=harder", request["path"])
+        # Invalid difficulty values are ignored rather than forwarded.
+        self.game.handle(
+            {"op": "lichess_puzzle", "mode": "next", "difficulty": "bogus"}
+        )
+        request = [
+            item
+            for item in FakeLichessHandler.requests
+            if item["path"].startswith("/api/puzzle/next")
+        ][-1]
+        self.assertNotIn("difficulty=", request["path"])
 
 
 if __name__ == "__main__":

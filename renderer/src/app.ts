@@ -15,7 +15,9 @@ import {
   saveSettings,
 } from "./api";
 import { ChessGameView } from "./chess/gameView";
+import { announceBoardMove, playBoardSound } from "./audio";
 import {
+  kingsFromPieces,
   piecesFromFen,
   renderBoard,
   type BoardView,
@@ -26,6 +28,7 @@ import {
   formatAverageCp,
   formatCp,
   formatSeconds,
+  otherColor,
   PIECE_NAMES,
   reasonLabel,
   sideLabel,
@@ -79,6 +82,8 @@ interface SetupState {
   opponentId: string;
   casualRating: number;
   timeKey: string;
+  customMinutes: number;
+  customIncrement: number;
   external: boolean;
   sandbox: SandboxSetup;
 }
@@ -99,13 +104,23 @@ const MOVE_ANIMATION_OPTIONS = [
   { value: 900, label: "很慢（900 毫秒）", short: "900 毫秒" },
 ];
 
-const LICHESS_TIME_OPTIONS = [
-  { value: "3+0", label: "3+0 · 超快棋", minutes: 3, increment: 0 },
-  { value: "3+2", label: "3+2 · 超快棋", minutes: 3, increment: 2 },
-  { value: "5+0", label: "5+0 · 快棋", minutes: 5, increment: 0 },
-  { value: "10+0", label: "10+0 · 快棋", minutes: 10, increment: 0 },
-  { value: "15+10", label: "15+10 · 慢棋", minutes: 15, increment: 10 },
+const PUZZLE_DIFFICULTY_OPTIONS: CSelectOption[] = [
+  { value: "", label: "任意难度（按账号谜题等级）", short: "任意难度" },
+  { value: "easiest", label: "最容易", short: "最容易" },
+  { value: "easier", label: "较容易", short: "较容易" },
+  { value: "normal", label: "普通", short: "普通" },
+  { value: "harder", label: "较难", short: "较难" },
+  { value: "hardest", label: "最难", short: "最难" },
 ];
+
+function defaultReminderForTime(minutes: number, increment: number): number {
+  if (minutes <= 0) return 0;
+  const estimate = minutes + increment * (2 / 3);
+  if (estimate < 3) return 5;
+  if (estimate < 8) return 10;
+  if (estimate < 25) return 30;
+  return 60;
+}
 
 const LICHESS_LEVEL_ESTIMATES: Record<number, number> = {
   1: 960,
@@ -266,6 +281,8 @@ export class App {
   private updateAvailableVersion: string | null = null;
   private updateRestartRequired = false;
   private autoConfirmMove = false;
+  private boardSoundEnabled = true;
+  private moveAnnounceEnabled = true;
   private lichessToken = "";
   private lichessValid = false;
   private lichessAccount: LichessAccount | null = null;
@@ -277,9 +294,9 @@ export class App {
   private lichessPuzzleBusy = false;
   private lichessPuzzle: LichessPuzzle | null = null;
   private lichessPuzzleSelected: string | null = null;
+  private lichessPuzzleDifficulty = "";
   private lichessAiLevel = 2;
   private lichessAiColor = "random";
-  private lichessAiTimeKey = "5+0";
 
   private setup: SetupState = {
     careerMode: "ranked",
@@ -287,6 +304,8 @@ export class App {
     opponentId: "stockfish19",
     casualRating: 1500,
     timeKey: "none",
+    customMinutes: 10,
+    customIncrement: 0,
     external: false,
     sandbox: {
       white: defaultSandboxSide("human"),
@@ -351,6 +370,24 @@ export class App {
         this.gameView?.setAutoConfirmMove(this.autoConfirmMove);
         return;
       }
+      if (target.id === "settings-board-sound") {
+        this.boardSoundEnabled = target.checked;
+        void saveSettings({ board_sound_enabled: this.boardSoundEnabled }).catch(
+          () => undefined,
+        );
+        this.gameView?.setAudioOptions(this.boardSoundEnabled, this.moveAnnounceEnabled);
+        if (this.boardSoundEnabled) playBoardSound("move", true);
+        return;
+      }
+      if (target.id === "settings-move-announce") {
+        this.moveAnnounceEnabled = target.checked;
+        void saveSettings({ move_announce_enabled: this.moveAnnounceEnabled }).catch(
+          () => undefined,
+        );
+        this.gameView?.setAudioOptions(this.boardSoundEnabled, this.moveAnnounceEnabled);
+        if (this.moveAnnounceEnabled) announceBoardMove("着法播报已开启", true);
+        return;
+      }
       if (this.screen === "setup") this.handleSetupChange(target);
     });
     this.root.addEventListener("input", (event) => {
@@ -392,6 +429,8 @@ export class App {
       }
       this.autoCheckUpdate = settings.auto_check_update === true;
       this.autoConfirmMove = settings.auto_confirm_move === true;
+      this.boardSoundEnabled = settings.board_sound_enabled !== false;
+      this.moveAnnounceEnabled = settings.move_announce_enabled !== false;
       this.lichessToken =
         typeof settings.lichess_api_token === "string"
           ? settings.lichess_api_token.trim()
@@ -572,23 +611,48 @@ export class App {
       this.setUiScale(Number(value) || DEFAULT_UI_SCALE);
     } else if (id === "settings-move-animation") {
       this.setMoveAnimationMs(Number(value));
-    } else if (id === "career-color") {
-      this.setup.color = value === "black" ? "black" : "white";
+    } else if (id === "setup-source") {
+      const nextExternal = value === "lichess" && this.lichessValid;
+      this.setup.external = nextExternal;
+      if (!nextExternal && this.setup.color !== "white" && this.setup.color !== "black") {
+        this.setup.color = "white";
+      }
+      this.renderSetup();
+      if (
+        nextExternal &&
+        this.lichessValid &&
+        (this.setupMode === "sandbox" ||
+          (this.setupMode === "career" && this.setup.careerMode === "casual"))
+      ) {
+        void this.refreshLichessGames();
+      }
+    } else if (id === "setup-color") {
+      if (this.setup.external) {
+        this.lichessAiColor =
+          value === "white" || value === "black" ? value : "random";
+        this.setup.color = value === "black" ? "black" : "white";
+      } else if (this.setupMode === "sandbox") {
+        this.setSandboxPlayerColor(value === "black" ? "black" : "white");
+      } else {
+        this.setup.color = value === "black" ? "black" : "white";
+      }
+      this.renderSetup();
+    } else if (id === "setup-time" || id === "career-time" || id === "sandbox-time") {
+      this.setup.timeKey = value;
+      this.renderSetup();
     } else if (id === "career-opponent") {
       this.setup.opponentId = value;
       this.renderSetup();
-    } else if (id === "career-time" || id === "sandbox-time") {
-      this.setup.timeKey = value;
-    } else if (id === "sandbox-side-white" || id === "sandbox-side-black") {
-      const color: SideColor = id.endsWith("black") ? "black" : "white";
-      this.setSandboxSide(color, value);
+    } else if (id === "sandbox-opponent") {
+      const opponentColor = otherColor(this.setup.color);
+      this.setSandboxSide(opponentColor, value);
       this.renderSetup();
     } else if (id === "lichess-ai-level") {
       this.lichessAiLevel = Math.max(1, Math.min(8, Number(value) || 2));
-    } else if (id === "lichess-ai-color") {
-      this.lichessAiColor = value;
-    } else if (id === "lichess-ai-time") {
-      this.lichessAiTimeKey = value;
+      this.renderSetup();
+    } else if (id === "puzzle-difficulty") {
+      this.lichessPuzzleDifficulty = value;
+      if (this.screen === "lichess-puzzles") this.renderLichessPuzzles();
     }
   }
 
@@ -641,7 +705,10 @@ export class App {
       const preferred =
         this.engineById(options.defaults.opponent_id) ?? this.engineById("stockfish19");
       if (preferred) {
-        this.setup.sandbox.black = defaultSandboxSide(preferred.id, preferred);
+        this.setup.sandbox[otherColor(this.setup.color)] = defaultSandboxSide(
+          preferred.id,
+          preferred,
+        );
       }
     }
     if (this.screen === "select") this.renderSelect();
@@ -839,6 +906,8 @@ export class App {
       },
       this.moveAnimationMs,
       this.autoConfirmMove,
+      this.boardSoundEnabled,
+      this.moveAnnounceEnabled,
     );
     this.gameView.mount();
   }
@@ -928,6 +997,22 @@ export class App {
     this.setup.sandbox[color] = defaultSandboxSide(sideId, record);
   }
 
+  private setSandboxPlayerColor(color: SideColor): void {
+    const oldOpponent = this.setup.sandbox[otherColor(this.setup.color)];
+    this.setup.color = color;
+    this.setup.sandbox[color] = defaultSandboxSide("human");
+    const opponentColor = otherColor(color);
+    if (oldOpponent) {
+      this.setup.sandbox[opponentColor] = { ...oldOpponent };
+    } else {
+      const fallback = this.engineById("stockfish19") ?? this.options?.engines[0];
+      this.setup.sandbox[opponentColor] = defaultSandboxSide(
+        fallback?.id ?? "human",
+        fallback,
+      );
+    }
+  }
+
   private handleSetupChange(target: HTMLInputElement): void {
     const field = target.dataset.field;
     if (!field) return;
@@ -942,11 +1027,43 @@ export class App {
       this.setup.sandbox[color].timeLimit = Number(target.value);
     } else if (field === "start-fen") {
       this.setup.sandbox.startFen = target.value;
+    } else if (field === "custom-minutes") {
+      const value = Number(target.value);
+      this.setup.customMinutes = Number.isFinite(value)
+        ? Math.max(0, Math.min(600, value))
+        : 10;
+      this.renderSetup();
+    } else if (field === "custom-increment") {
+      const value = Number(target.value);
+      this.setup.customIncrement = Number.isFinite(value)
+        ? Math.max(0, Math.min(300, value))
+        : 0;
+      this.renderSetup();
     }
   }
 
+  private updateCustomTimeSummary(): void {
+    const el = this.root.querySelector<HTMLElement>("#custom-time-summary");
+    if (el) el.textContent = this.customTimeSummary();
+  }
+
   private handleSetupInput(target: HTMLInputElement): void {
-    if (target.dataset.field === "casual-rating") {
+    if (
+      target.dataset.field === "custom-minutes" ||
+      target.dataset.field === "custom-increment"
+    ) {
+      const value = Number(target.value);
+      if (target.dataset.field === "custom-minutes") {
+        this.setup.customMinutes = Number.isFinite(value)
+          ? Math.max(0, Math.min(600, value))
+          : 10;
+      } else {
+        this.setup.customIncrement = Number.isFinite(value)
+          ? Math.max(0, Math.min(300, value))
+          : 0;
+      }
+      this.updateCustomTimeSummary();
+    } else if (target.dataset.field === "casual-rating") {
       this.setup.casualRating = Number(target.value);
       this.casualTouched = true;
       const label = this.root.querySelector<HTMLElement>("#casual-rating-value");
@@ -962,13 +1079,27 @@ export class App {
   }
 
   private timeConfig(): Record<string, unknown> {
-    if (this.setup.timeKey === "none" || !this.options) {
-      return { time_mode: "correspondence", clock_minutes: 0, clock_increment: 0, move_reminder: 0 };
+    const correspondence = {
+      time_mode: "correspondence",
+      clock_minutes: 0,
+      clock_increment: 0,
+      move_reminder: 0,
+    };
+    if (!this.options || this.setup.timeKey === "none") return correspondence;
+    if (this.setup.timeKey === "custom") {
+      const { minutes, increment } = this.customTimeValues();
+      if (minutes <= 0) return correspondence;
+      return {
+        time_mode: "realtime",
+        clock_minutes: minutes,
+        clock_increment: increment,
+        move_reminder: defaultReminderForTime(minutes, increment),
+      };
     }
-    const tc = this.options.time_controls.find((item) => item.key === this.setup.timeKey);
-    if (!tc) {
-      return { time_mode: "correspondence", clock_minutes: 0, clock_increment: 0, move_reminder: 0 };
-    }
+    const tc = this.options.time_controls.find(
+      (item) => item.key === this.setup.timeKey,
+    );
+    if (!tc) return correspondence;
     return {
       time_mode: "realtime",
       clock_minutes: tc.minutes,
@@ -1024,10 +1155,12 @@ export class App {
     }
     return {
       mode: "sandbox",
+      player_color: this.setup.color,
       start_fen: this.setup.sandbox.startFen.trim(),
       sandbox: {
         white: this.sandboxSideConfig("white"),
         black: this.sandboxSideConfig("black"),
+        flipped: this.setup.color === "black",
       },
       ...time,
     };
@@ -1110,15 +1243,24 @@ export class App {
   }
 
   private async startExternalChallenge(): Promise<void> {
-    const tc =
-      LICHESS_TIME_OPTIONS.find((item) => item.value === this.lichessAiTimeKey) ??
-      LICHESS_TIME_OPTIONS[2];
-    const rankedAuto = this.setupMode === "career" && this.setup.careerMode === "ranked";
+    const time = this.timeConfig();
+    if (
+      time.time_mode !== "realtime" ||
+      Number(time.clock_minutes ?? 0) <= 0
+    ) {
+      this.toast(
+        "与 Lichess 电脑对局需要选择限时时间控制（预设或自定义）",
+        "warning",
+      );
+      return;
+    }
+    const rankedAuto =
+      this.setupMode === "career" && this.setup.careerMode === "ranked";
     await this.startExternalSession({
       lichess_challenge: {
         level: rankedAuto ? this.rankedLichessLevel() : this.lichessAiLevel,
-        minutes: tc.minutes,
-        increment: tc.increment,
+        minutes: Number(time.clock_minutes),
+        increment: Number(time.clock_increment ?? 0),
         color: this.lichessAiColor,
       },
     });
@@ -1503,94 +1645,163 @@ export class App {
 
   private timeSelectOptions(): CSelectOption[] {
     const options = this.options;
-    if (!options) return [{ value: "none", label: "不限时（通信模式）" }];
-    return [
-      { value: "none", label: "不限时（通信模式）" },
-      ...options.time_controls.map((tc) => ({
+    const list: CSelectOption[] = [
+      { value: "none", label: "通讯棋（不限时）", short: "不限时" },
+    ];
+    for (const tc of options?.time_controls ?? []) {
+      list.push({
         value: tc.key,
         label: `${tc.key} · ${TIME_CATEGORY_LABELS[tc.category] ?? tc.category}`,
-      })),
-    ];
+        short: tc.key,
+      });
+    }
+    list.push({ value: "custom", label: "自定义时间…", short: "自定义" });
+    return list;
   }
 
-  private setupSourceHtml(): string {
+  private customTimeValues(): { minutes: number; increment: number } {
+    const minutes = Number(this.setup.customMinutes);
+    const increment = Number(this.setup.customIncrement);
+    return {
+      minutes: Number.isFinite(minutes) ? Math.max(0, Math.min(600, minutes)) : 10,
+      increment: Number.isFinite(increment)
+        ? Math.max(0, Math.min(300, increment))
+        : 0,
+    };
+  }
+
+  private customTimeSummary(): string {
+    const { minutes, increment } = this.customTimeValues();
+    if (minutes <= 0) return "通讯棋（不限时）";
+    const estimate = minutes + increment * (2 / 3);
+    const category =
+      estimate < 3
+        ? "bullet"
+        : estimate < 8
+          ? "blitz"
+          : estimate < 25
+            ? "rapid"
+            : "classical";
+    return `${minutes} 分钟 + ${increment} 秒/步 · ${
+      TIME_CATEGORY_LABELS[category] ?? category
+    } · 思考提醒 ${defaultReminderForTime(minutes, increment)} 秒`;
+  }
+
+  private customTimeHtml(): string {
+    const { minutes, increment } = this.customTimeValues();
     return `
-      <div class="setup-source-row">
-        <div class="sub-tabs">
-          <button type="button" class="${!this.setup.external ? "active" : ""}" data-app-action="setup-source" data-source="local">本地对局</button>
-          <button type="button" class="${this.setup.external ? "active" : ""}" data-app-action="setup-source" data-source="lichess" ${
-            this.lichessValid ? "" : "disabled"
-          }>Lichess 外部对弈</button>
+      <div class="custom-time-box">
+        <div class="lichess-form-grid two">
+          <div class="field compact">
+            <label for="custom-minutes">基础时间（分钟）</label>
+            <input id="custom-minutes" type="number" min="0" max="600" step="0.5" value="${minutes}" data-field="custom-minutes" />
+          </div>
+          <div class="field compact">
+            <label for="custom-increment">每步加秒（秒）</label>
+            <input id="custom-increment" type="number" min="0" max="300" step="1" value="${increment}" data-field="custom-increment" />
+          </div>
         </div>
-        <span class="badge ${this.lichessValid ? "accent" : ""}">${
-          this.lichessValid
-            ? `Lichess 已连接${this.lichessAccount?.username ? ` · ${escapeHtml(this.lichessAccount.username)}` : ""}`
-            : this.lichessTokenBusy
-              ? "验证 Lichess Token 中…"
-              : "Lichess 未验证"
-        }</span>
+        <div class="muted small" id="custom-time-summary">${escapeHtml(
+          this.customTimeSummary(),
+        )}</div>
       </div>
-      ${
-        !this.lichessValid
-          ? `<div class="notice warning">
-              <div>Lichess 外部对弈需要通过 Lichess API 验证的有效 Token；本地对局不受影响。</div>
-              <button type="button" class="small" data-app-action="open-settings">前往设置配置 Lichess Token</button>
-            </div>`
-          : ""
-      }
     `;
   }
 
-  private externalSetupHtml(): string {
-    const rankedAuto = this.setupMode === "career" && this.setup.careerMode === "ranked";
-    const colorOptions: CSelectOption[] = [
-      { value: "random", label: "随机执子", short: "随机" },
-      { value: "white", label: "执白", short: "执白" },
-      { value: "black", label: "执黑", short: "执黑" },
+  private timeControlFieldHtml(note = ""): string {
+    return `
+      <div class="field">
+        <label>时间控制</label>
+        ${cselectHtml("setup-time", this.setup.timeKey, this.timeSelectOptions())}
+        ${this.setup.timeKey === "custom" ? this.customTimeHtml() : ""}
+        ${note ? `<div class="muted small">${escapeHtml(note)}</div>` : ""}
+      </div>
+    `;
+  }
+
+  private sourceSelectFieldHtml(): string {
+    const sourceOptions: CSelectOption[] = [
+      { value: "local", label: "本地对局", short: "本地对局" },
+      {
+        value: "lichess",
+        label: this.lichessValid
+          ? "Lichess 外部对弈"
+          : "Lichess 外部对弈（需先在设置中验证 Token）",
+        short: this.lichessValid ? "Lichess 外部对弈" : "Lichess（不可用）",
+        disabled: !this.lichessValid,
+      },
     ];
-    const timeOptions: CSelectOption[] = LICHESS_TIME_OPTIONS.map((option) => ({
-      value: option.value,
-      label: option.label,
-      short: option.value,
-    }));
-    if (rankedAuto) {
-      const level = this.rankedLichessLevel();
-      const estimate = this.lichessLevelEstimate(level);
-      const rating = this.options?.career.rating ?? "—";
-      return `
-        <div class="info-box compact">
-          <b>生涯排位 · Lichess 外部对弈（Board API）</b>：系统按当前等级分 <b>${rating}</b>
-          自动匹配 Lichess Stockfish <b>等级 ${level}</b>（参考评分约 <b>${estimate}</b>）。
-          走子与认输通过 Board API 提交，对手走子会同步到本棋盘；对局结果计入排位等级分与生涯统计。
+    return `
+      <div class="field">
+        <label>对局来源</label>
+        ${cselectHtml(
+          "setup-source",
+          this.setup.external ? "lichess" : "local",
+          sourceOptions,
+        )}
+        <div class="setup-source-note">
+          <span class="badge ${this.lichessValid ? "accent" : ""}">${
+            this.lichessValid
+              ? `Lichess 已连接${
+                  this.lichessAccount?.username
+                    ? ` · ${escapeHtml(this.lichessAccount.username)}`
+                    : ""
+                }`
+              : this.lichessTokenBusy
+                ? "验证 Lichess Token 中…"
+                : "Lichess 未验证"
+          }</span>
+          ${
+            !this.lichessValid
+              ? `<button type="button" class="small secondary" data-app-action="open-settings">配置 Lichess Token</button>`
+              : ""
+          }
         </div>
-        <div class="lichess-form-grid two">
-          <div class="field compact">
-            <label>执子</label>
-            ${cselectHtml("lichess-ai-color", this.lichessAiColor, colorOptions)}
-          </div>
-          <div class="field compact">
-            <label>时间控制</label>
-            ${cselectHtml("lichess-ai-time", this.lichessAiTimeKey, timeOptions)}
-          </div>
-        </div>
-        <button type="button" class="primary wide" data-app-action="setup-lichess-challenge" ${
-          !this.lichessValid || this.starting ? "disabled" : ""
-        }>开始 Lichess 排位对局（自动等级 ${level}）</button>
-        <div class="muted small">排位赛仅匹配 Lichess 电脑 AI 并按等级分自动选择等级；如需选择进行中的 Lichess 外部对局或手动指定电脑等级，请切换到“休闲赛”。</div>
-      `;
-    }
+      </div>
+    `;
+  }
+
+  private setupColorFieldHtml(): string {
+    const colorOptions: CSelectOption[] = this.setup.external
+      ? [
+          { value: "random", label: "随机执子", short: "随机" },
+          { value: "white", label: "执白（先手）", short: "执白" },
+          { value: "black", label: "执黑（后手）", short: "执黑" },
+        ]
+      : [
+          { value: "white", label: "执白（先手）", short: "执白" },
+          { value: "black", label: "执黑（后手）", short: "执黑" },
+        ];
+    const value = this.setup.external ? this.lichessAiColor : this.setup.color;
+    const note = this.setup.external
+      ? this.setupMode === "career" && this.setup.careerMode === "ranked"
+        ? "执子用于与 Lichess 电脑的开局。"
+        : "选择进行中的 Lichess 对局时，将自动使用你在该局中的执子。"
+      : "";
+    return `
+      <div class="field">
+        <label>执棋</label>
+        ${cselectHtml("setup-color", value, colorOptions)}
+        ${note ? `<div class="muted small">${escapeHtml(note)}</div>` : ""}
+      </div>
+    `;
+  }
+
+  private lichessGamesListHtml(): string {
     const gamesHtml =
       this.lichessGames.length === 0
         ? `<div class="muted small">${
             this.lichessGamesBusy
               ? "正在读取进行中的 Lichess 对局…"
-              : "暂无进行中的 Lichess 对局，可在下方与 Lichess 电脑开始一局，或先在 lichess.org 创建对局。"
+              : "暂无进行中的 Lichess 对局，请先在 lichess.org 创建或开始一局。"
           }</div>`
         : this.lichessGames
             .map((game) => {
               const selected = game.id === this.lichessSelectedGameId;
               return `
-                <button type="button" class="lichess-row selectable ${selected ? "selected" : ""}" data-app-action="setup-lichess-game" data-game-id="${escapeHtml(
+                <button type="button" class="lichess-row selectable ${
+                  selected ? "selected" : ""
+                }" data-app-action="setup-lichess-game" data-game-id="${escapeHtml(
                   game.id,
                 )}">
                   <span class="lichess-row-main">
@@ -1609,20 +1820,7 @@ export class App {
               `;
             })
             .join("");
-    const levelOptions: CSelectOption[] = [1, 2, 3, 4, 5, 6, 7, 8].map((level) => ({
-      value: String(level),
-      label: `Stockfish 等级 ${level}（参考评分约 ${this.lichessLevelEstimate(level)}）`,
-      short: `等级 ${level}`,
-    }));
-    const statsNote =
-      this.setupMode === "career"
-        ? "休闲赛不改变等级分，但对局结果与详细统计仍会计入“最近对局”记录。"
-        : "自由模式（沙盒）外部对局用于自由对弈，不计入生涯排位数据。";
     return `
-      <div class="info-box compact">
-        <b>Lichess 外部对弈（Board API）</b>：在 Lichess 服务器上真实对局，走子与认输通过 Board API 提交，
-        对手走子会同步到本棋盘。${statsNote}
-      </div>
       <div class="panel-head">
         <h3 class="subhead">进行中的 Lichess 对局</h3>
         <div class="panel-head-actions">
@@ -1632,28 +1830,35 @@ export class App {
         </div>
       </div>
       <div class="lichess-list">${gamesHtml}</div>
-      <button type="button" class="primary wide" data-app-action="start-lichess-game" ${
-        this.lichessSelectedGameId && !this.starting ? "" : "disabled"
-      }>开始所选 Lichess 对局</button>
-      <div class="section-divider"><span>或与 Lichess 电脑开始新对局</span></div>
-      <div class="lichess-form-grid">
-        <div class="field compact">
-          <label>电脑等级</label>
-          ${cselectHtml("lichess-ai-level", String(this.lichessAiLevel), levelOptions)}
-        </div>
-        <div class="field compact">
-          <label>执子</label>
-          ${cselectHtml("lichess-ai-color", this.lichessAiColor, colorOptions)}
-        </div>
-        <div class="field compact">
-          <label>时间控制</label>
-          ${cselectHtml("lichess-ai-time", this.lichessAiTimeKey, timeOptions)}
-        </div>
-      </div>
-      <button type="button" class="primary wide" data-app-action="setup-lichess-challenge" ${
-        !this.lichessValid || this.starting ? "disabled" : ""
-      }>与 Lichess 电脑开始对局</button>
     `;
+  }
+
+  private startButtonHtml(): string {
+    if (!this.setup.external) {
+      return `<button type="button" class="primary wide" data-app-action="start-game" ${
+        this.starting ? "disabled" : ""
+      }>${this.setupMode === "career" ? "开始对局" : "开始自由对局"}</button>`;
+    }
+    if (this.setupMode === "career" && this.setup.careerMode === "ranked") {
+      const level = this.rankedLichessLevel();
+      const realtime = this.timeConfig().time_mode === "realtime";
+      const disabled = !this.lichessValid || this.starting || !realtime;
+      return `
+        <button type="button" class="primary wide" data-app-action="setup-lichess-challenge" ${
+          disabled ? "disabled" : ""
+        }>开始 Lichess 排位对局（自动等级 ${level}）</button>
+        ${
+          !realtime
+            ? `<div class="notice warning">请先选择限时时间控制（预设或自定义），Lichess 电脑对局不支持不限时。</div>`
+            : ""
+        }
+      `;
+    }
+    const canStart =
+      this.lichessValid && !this.starting && Boolean(this.lichessSelectedGameId);
+    return `<button type="button" class="primary wide" data-app-action="start-lichess-game" ${
+      canStart ? "" : "disabled"
+    }>开始所选 Lichess 对局</button>`;
   }
 
   private careerSetupHtml(options: ChessOptions): string {
@@ -1664,151 +1869,203 @@ export class App {
         <button type="button" class="${!ranked ? "active" : ""}" data-app-action="career-mode" data-career-mode="casual">休闲赛</button>
       </div>
     `;
-    if (this.setup.external) {
-      return `${modeTabs}${this.setupSourceHtml()}${this.externalSetupHtml()}`;
-    }
     const recommended = options.defaults.recommended_elo;
-    const careerEngines = ranked
-      ? options.engines.filter((engine) => engine.kind === "uci")
-      : options.engines;
-    const engineOptions: CSelectOption[] = careerEngines.map((engine) => ({
-      value: engine.id,
-      label: `${engine.name} · ${engine.kind === "builtin" ? "内置" : "UCI"} · ${
-        engine.rating
-      }${engine.available ? "" : "（不可用）"}`,
-      disabled: !engine.available,
-    }));
-    const missingStockfish = !options.stockfish.available
-      ? `<div class="notice warning">
-          <div>未检测到内置 Stockfish ${escapeHtml(options.stockfish.version)}。可前往设置下载官方二进制或管理引擎。</div>
-          <button type="button" class="small" data-app-action="open-settings">前往设置管理引擎</button>
-        </div>`
-      : "";
-    const selectedEngine = options.engines.find(
-      (engine) => engine.id === this.setup.opponentId,
-    );
-    const strengthControls = ranked
-      ? `<div class="info-box">
-          排位赛会改变等级分，机器棋力由你的等级分决定：当前等级分 <b>${options.career.rating}</b>，
-          匹配参考强度约 <b>${recommended}</b>（UCI_Elo 会自动限制在 Stockfish 范围内）。
-          生涯模式对局中禁用提示与引擎分析，对局结束后可查看分析与回放评注。
-        </div>`
-      : selectedEngine?.kind === "builtin"
-        ? `<div class="info-box">
-            休闲赛不改变等级分。${escapeHtml(selectedEngine.name)} 是内置固定棋力引擎（参考等级分 ${selectedEngine.rating}）；
-            若想按等级分调节机器棋力，请选择 Stockfish 19 或自定义 UCI 引擎。
-          </div>`
-        : `<div class="field">
-          <label for="casual-rating">机器棋力（参考等级分）</label>
-          <div class="range-row">
-            <input id="casual-rating" type="range" min="1320" max="3190" step="10" value="${this.setup.casualRating}" data-field="casual-rating" />
-            <span id="casual-rating-value" class="rating-badge">${this.setup.casualRating}</span>
+    let opponentHtml = "";
+    if (this.setup.external) {
+      if (ranked) {
+        const level = this.rankedLichessLevel();
+        const estimate = this.lichessLevelEstimate(level);
+        opponentHtml = `
+          <div class="field">
+            <label>对手棋力</label>
+            <div class="readonly-value">Lichess 电脑 · 自动等级 ${level}（参考评分约 ${estimate}）</div>
+            <div class="muted small">排位赛按当前等级分 <b>${options.career.rating}</b> 自动匹配 Lichess Stockfish 等级；走子与认输通过 Board API 提交，结果计入排位等级分与生涯统计。</div>
           </div>
-          <div class="range-meta">
-            <span class="muted">默认推荐：${recommended}（按你的等级分 ${options.career.rating}）</span>
-            <button type="button" class="link-btn" data-app-action="recommend-casual">使用推荐值</button>
+        `;
+      } else {
+        opponentHtml = `
+          <div class="field">
+            <label>对手棋力</label>
+            <div class="readonly-value">人类对手（进行中的 Lichess 对局）</div>
+            <div class="muted small">Lichess 平台不允许机器作弊；休闲赛的 Lichess 外部对弈对手只能是人类玩家。休闲赛不改变等级分，对局结果与详细统计仍计入“最近对局”记录。</div>
           </div>
-          <div class="muted small">休闲赛不改变等级分，可按 UCI_Elo 范围（1320–3190）自由选择机器棋力；内置随机/贪心/Minimax 棋力固定。</div>
-        </div>`;
-    return `
-      ${modeTabs}
-      ${this.setupSourceHtml()}
-      ${missingStockfish}
-      <div class="field">
-        <label>执子</label>
-        ${cselectHtml("career-color", this.setup.color, [
-          { value: "white", label: "执白（先手）" },
-          { value: "black", label: "执黑（后手）" },
-        ])}
-      </div>
-      <div class="field">
-        <label>对手引擎</label>
-        ${cselectHtml("career-opponent", this.setup.opponentId, engineOptions)}
-      </div>
-      ${strengthControls}
-      <div class="field">
-        <label>时间控制</label>
-        ${cselectHtml("career-time", this.setup.timeKey, this.timeSelectOptions())}
-      </div>
-      <button type="button" class="primary wide" data-app-action="start-game">开始对局</button>
-    `;
-  }
-
-  private sandboxSideHtml(options: ChessOptions, color: SideColor): string {
-    const side = this.setup.sandbox[color];
-    const label = sideLabel(color);
-    const engineOptions: CSelectOption[] = [
-      { value: "human", label: "人类玩家" },
-      ...options.engines.map((engine) => ({
+          ${this.lichessGamesListHtml()}
+        `;
+      }
+    } else {
+      const careerEngines = ranked
+        ? options.engines.filter((engine) => engine.kind === "uci")
+        : options.engines;
+      const engineOptions: CSelectOption[] = careerEngines.map((engine) => ({
         value: engine.id,
         label: `${engine.name} · ${engine.kind === "builtin" ? "内置" : "UCI"} · ${
           engine.rating
         }${engine.available ? "" : "（不可用）"}`,
         disabled: !engine.available,
-      })),
-    ];
-    let extra = "";
-    if (side.sideId !== "human") {
-      const record = this.engineById(side.sideId);
-      const isUci = record?.kind === "uci";
-      extra = `
-        <div class="strength-box">
-          ${
-            isUci
-              ? `<div class="field compact">
-                  <label>目标等级分（UCI_Elo）</label>
-                  <input type="number" min="400" max="3500" step="10" value="${escapeHtml(side.targetElo)}" placeholder="留空 = 满棋力" data-field="sandbox-target-elo" data-color="${color}" />
-                </div>`
-              : ""
-          }
-          <div class="field compact">
-            <label>每步限时（秒）</label>
-            <input type="number" min="0.05" max="30" step="0.05" value="${side.timeLimit}" data-field="sandbox-time" data-color="${color}" />
-          </div>
-          <div class="field compact">
-            <label>搜索深度（0 = 自动）</label>
-            <input type="number" min="0" max="30" step="1" value="${side.depth}" data-field="sandbox-depth" data-color="${color}" />
-          </div>
-          ${
-            isUci
-              ? `<div class="field compact">
-                  <label>Skill Level <span id="skill-value-${color}">${side.skill}</span></label>
-                  <input type="range" min="0" max="20" step="1" value="${side.skill}" data-field="sandbox-skill" data-color="${color}" />
-                </div>`
-              : `<div class="muted small">内置引擎无需 UCI 参数，深度影响棋力。</div>`
-          }
+      }));
+      const selectedEngine = options.engines.find(
+        (engine) => engine.id === this.setup.opponentId,
+      );
+      const strengthControls = ranked
+        ? `<div class="info-box">
+            排位赛会改变等级分，机器棋力由你的等级分决定：当前等级分 <b>${options.career.rating}</b>，
+            匹配参考强度约 <b>${recommended}</b>（UCI_Elo 会自动限制在 Stockfish 范围内）。
+            生涯模式对局中禁用提示与引擎分析，对局结束后可查看分析与回放评注。
+          </div>`
+        : selectedEngine?.kind === "builtin"
+          ? `<div class="info-box">
+              休闲赛不改变等级分。${escapeHtml(
+                selectedEngine.name,
+              )} 是内置固定棋力引擎（参考等级分 ${selectedEngine.rating}）；
+              若想按等级分调节机器棋力，请选择 Stockfish 19 或自定义 UCI 引擎。
+            </div>`
+          : `<div class="field">
+            <label for="casual-rating">机器棋力（参考等级分）</label>
+            <div class="range-row">
+              <input id="casual-rating" type="range" min="1320" max="3190" step="10" value="${this.setup.casualRating}" data-field="casual-rating" />
+              <span id="casual-rating-value" class="rating-badge">${this.setup.casualRating}</span>
+            </div>
+            <div class="range-meta">
+              <span class="muted">默认推荐：${recommended}（按你的等级分 ${options.career.rating}）</span>
+              <button type="button" class="link-btn" data-app-action="recommend-casual">使用推荐值</button>
+            </div>
+            <div class="muted small">休闲赛不改变等级分，可按 UCI_Elo 范围（1320–3190）自由选择机器棋力；内置随机/贪心/Minimax 棋力固定。</div>
+          </div>`;
+      opponentHtml = `
+        <div class="field">
+          <label>对手棋力</label>
+          ${cselectHtml("career-opponent", this.setup.opponentId, engineOptions)}
         </div>
+        ${strengthControls}
       `;
     }
+    const missingStockfish =
+      !this.setup.external && !options.stockfish.available
+        ? `<div class="notice warning">
+            <div>未检测到内置 Stockfish ${escapeHtml(
+              options.stockfish.version,
+            )}。可前往设置下载官方二进制或管理引擎。</div>
+            <button type="button" class="small" data-app-action="open-settings">前往设置管理引擎</button>
+          </div>`
+        : "";
+    const timeNote = this.setup.external
+      ? ranked
+        ? "时间控制用于 Lichess 电脑对局（需选择限时控制，通讯棋不限时不适用）。"
+        : "选择进行中的 Lichess 对局时，时间控制以 Lichess 对局为准。"
+      : "";
     return `
-      <div class="side-config">
-        <div class="field compact">
-          <label>${label}</label>
-          ${cselectHtml(`sandbox-side-${color}`, side.sideId, engineOptions)}
-        </div>
-        ${extra}
-      </div>
+      ${modeTabs}
+      ${this.sourceSelectFieldHtml()}
+      ${missingStockfish}
+      ${this.setupColorFieldHtml()}
+      ${opponentHtml}
+      ${this.timeControlFieldHtml(timeNote)}
+      ${this.startButtonHtml()}
     `;
   }
 
   private sandboxSetupHtml(options: ChessOptions): string {
+    let opponentHtml = "";
     if (this.setup.external) {
-      return `${this.setupSourceHtml()}${this.externalSetupHtml()}`;
+      opponentHtml = `
+        <div class="field">
+          <label>对手棋力</label>
+          <div class="readonly-value">人类对手（Lichess 外部对弈）</div>
+          <div class="muted small">Lichess 平台不允许机器作弊；选择 Lichess 外部对弈时，另一方只能是人类玩家。</div>
+        </div>
+        ${this.lichessGamesListHtml()}
+      `;
+    } else {
+      const opponentColor = otherColor(this.setup.color);
+      const side = this.setup.sandbox[opponentColor];
+      const engineOptions: CSelectOption[] = [
+        { value: "human", label: "人类玩家", short: "人类玩家" },
+        ...options.engines.map((engine) => ({
+          value: engine.id,
+          label: `${engine.name} · ${engine.kind === "builtin" ? "内置" : "UCI"} · ${
+            engine.rating
+          }${engine.available ? "" : "（不可用）"}`,
+          disabled: !engine.available,
+        })),
+      ];
+      let strength = "";
+      if (side.sideId !== "human") {
+        const record = this.engineById(side.sideId);
+        const isUci = record?.kind === "uci";
+        strength = `
+          <div class="strength-box">
+            ${
+              isUci
+                ? `<div class="field compact">
+                    <label>目标等级分（UCI_Elo）</label>
+                    <input type="number" min="400" max="3500" step="10" value="${escapeHtml(
+                      side.targetElo,
+                    )}" placeholder="留空 = 满棋力" data-field="sandbox-target-elo" data-color="${opponentColor}" />
+                  </div>`
+                : ""
+            }
+            <div class="field compact">
+              <label>每步限时（秒）</label>
+              <input type="number" min="0.05" max="30" step="0.05" value="${
+                side.timeLimit
+              }" data-field="sandbox-time" data-color="${opponentColor}" />
+            </div>
+            <div class="field compact">
+              <label>搜索深度（0 = 自动）</label>
+              <input type="number" min="0" max="30" step="1" value="${
+                side.depth
+              }" data-field="sandbox-depth" data-color="${opponentColor}" />
+            </div>
+            ${
+              isUci
+                ? `<div class="field compact">
+                    <label>Skill Level <span id="skill-value-${opponentColor}">${
+                      side.skill
+                    }</span></label>
+                    <input type="range" min="0" max="20" step="1" value="${
+                      side.skill
+                    }" data-field="sandbox-skill" data-color="${opponentColor}" />
+                  </div>`
+                : `<div class="muted small">内置引擎无需 UCI 参数，深度影响棋力。</div>`
+            }
+          </div>
+        `;
+      }
+      opponentHtml = `
+        <div class="field">
+          <label>对手棋力</label>
+          ${cselectHtml("sandbox-opponent", side.sideId, engineOptions)}
+          ${strength}
+        </div>
+      `;
     }
+    const timeNote = this.setup.external
+      ? "选择进行中的 Lichess 对局时，时间控制以 Lichess 对局为准。"
+      : "";
     return `
-      ${this.setupSourceHtml()}
-      <div class="muted small" style="margin-bottom: 10px">自由选择双方（人类 / 内置引擎 / 自定义 UCI 引擎）与棋力参数。对局中可提示、可分析；点击“开始下一局”可回到本页重新选择参数。</div>
-      ${this.sandboxSideHtml(options, "white")}
-      ${this.sandboxSideHtml(options, "black")}
-      <div class="field">
-        <label for="sandbox-fen">初始局面 FEN（可选）</label>
-        <input id="sandbox-fen" type="text" value="${escapeHtml(this.setup.sandbox.startFen)}" placeholder="留空使用标准初始局面" data-field="start-fen" />
-      </div>
-      <div class="field">
-        <label>时间控制</label>
-        ${cselectHtml("sandbox-time", this.setup.timeKey, this.timeSelectOptions())}
-      </div>
-      <button type="button" class="primary wide" data-app-action="start-game">开始自由对局</button>
+      ${this.sourceSelectFieldHtml()}
+      ${
+        this.setup.external
+          ? ""
+          : `<div class="muted small">自由选择执棋与对手（人类 / 内置引擎 / 自定义 UCI 引擎），对局中可提示、可分析；点击“开始下一局”返回本页重新选择参数。</div>`
+      }
+      ${this.setupColorFieldHtml()}
+      ${opponentHtml}
+      ${this.timeControlFieldHtml(timeNote)}
+      ${
+        this.setup.external
+          ? ""
+          : `<details class="advanced-details">
+              <summary>高级选项：初始局面 FEN（可选）</summary>
+              <div class="field">
+                <label for="sandbox-fen">初始局面 FEN</label>
+                <input id="sandbox-fen" type="text" value="${escapeHtml(
+                  this.setup.sandbox.startFen,
+                )}" placeholder="留空使用标准初始局面" data-field="start-fen" />
+              </div>
+            </details>`
+      }
+      ${this.startButtonHtml()}
     `;
   }
 
@@ -1980,7 +2237,17 @@ export class App {
                 showAnnotations ? "checked" : ""
               } /> 默认显示棋盘着法评注与标注
             </label>
-            <p class="hint">生涯模式对局进行中不会显示引擎分析与评注；对局结束后可在棋局页查看。</p>
+            <label class="checkbox-row">
+              <input type="checkbox" id="settings-board-sound" ${
+                this.boardSoundEnabled ? "checked" : ""
+              } /> 棋盘音效（走子、吃子、将军、对局结束）
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="settings-move-announce" ${
+                this.moveAnnounceEnabled ? "checked" : ""
+              } /> 着法语音播报
+            </label>
+            <p class="hint">生涯模式对局进行中不会显示引擎分析与评注；对局结束后可在棋局页查看。音效与播报为全局棋盘设置（棋局、谜题等页面生效），可随时关闭。</p>
           </section>
           <section class="panel">
             <div class="panel-head"><h2>对弈操作</h2></div>
@@ -2335,7 +2602,8 @@ export class App {
 
   private renderLichessPuzzles(): void {
     const puzzle = this.lichessPuzzle;
-    let body = `<div class="muted">点击“每日谜题”或“下一题”加载 Lichess 谜题。</div>`;
+    const busy = this.lichessPuzzleBusy || !this.lichessValid;
+    let body = `<div class="muted">选择难度后点击“每日谜题”或“下一题”加载 Lichess 谜题。</div>`;
     if (!this.lichessValid) {
       body = `
         <div class="notice warning">
@@ -2348,6 +2616,7 @@ export class App {
         puzzle.themes.length > 0
           ? puzzle.themes.map((theme) => escapeHtml(theme)).join(" · ")
           : "—";
+      const checkText = puzzle.check ? " · 将军!" : "";
       body = `
         <div class="lichess-puzzle-meta">
           <span class="badge accent">谜题 ${escapeHtml(puzzle.id)}</span>
@@ -2361,25 +2630,18 @@ export class App {
           <div class="game-status">${
             puzzle.solved
               ? "谜题已完成！"
-              : `你的回合（${escapeHtml(sideLabel(puzzle.turn))}）· 在棋盘上走出答案`
+              : `你的回合（${escapeHtml(sideLabel(puzzle.turn))}）${checkText} · 在棋盘上走出答案`
           }</div>
         </div>
         ${
           puzzle.message
-            ? `<div class="notice ${puzzle.wrong ? "warning" : ""}">${escapeHtml(puzzle.message)}</div>`
+            ? `<div class="notice ${puzzle.wrong ? "warning" : ""}">${escapeHtml(
+                puzzle.message,
+              )}</div>`
             : ""
         }
         ${puzzle.wrong ? `<div class="muted small">提示：${escapeHtml(themes)}</div>` : ""}
         <div class="muted small">主题：${themes}</div>
-        <div class="inline-row">
-          <button type="button" class="secondary small" data-app-action="lichess-puzzle" data-mode="daily">每日谜题</button>
-          <button type="button" class="secondary small" data-app-action="lichess-puzzle" data-mode="next">下一题</button>
-          ${
-            puzzle.solved
-              ? `<button type="button" class="primary small" data-app-action="lichess-puzzle" data-mode="next">继续下一题</button>`
-              : ""
-          }
-        </div>
       `;
     }
     this.screenRoot.innerHTML = `
@@ -2389,14 +2651,23 @@ export class App {
           <section class="panel">
             <div class="panel-head">
               <h2>谜题</h2>
-              <div class="panel-head-actions">
-                <button type="button" class="secondary small" data-app-action="lichess-puzzle" data-mode="daily" ${
-                  this.lichessPuzzleBusy || !this.lichessValid ? "disabled" : ""
-                }>${this.lichessPuzzleBusy ? "加载中…" : "每日谜题"}</button>
-                <button type="button" class="secondary small" data-app-action="lichess-puzzle" data-mode="next" ${
-                  this.lichessPuzzleBusy || !this.lichessValid ? "disabled" : ""
-                }>下一题</button>
+              <span class="muted small">每日谜题与按难度匹配的随机谜题</span>
+            </div>
+            <div class="puzzle-toolbar">
+              <div class="field compact puzzle-difficulty-field">
+                <label>难度（用于随机/下一题）</label>
+                ${cselectHtml(
+                  "puzzle-difficulty",
+                  this.lichessPuzzleDifficulty,
+                  PUZZLE_DIFFICULTY_OPTIONS,
+                )}
               </div>
+              <button type="button" class="secondary small" data-app-action="lichess-puzzle" data-mode="daily" ${
+                busy ? "disabled" : ""
+              }>${this.lichessPuzzleBusy ? "加载中…" : "每日谜题"}</button>
+              <button type="button" class="primary small" data-app-action="lichess-puzzle" data-mode="next" ${
+                busy ? "disabled" : ""
+              }>下一题</button>
             </div>
             ${body}
           </section>
@@ -2410,16 +2681,21 @@ export class App {
           puzzle.pieces && puzzle.pieces.length > 0
             ? puzzle.pieces
             : piecesFromFen(puzzle.fen);
+        const kings = kingsFromPieces(pieces);
+        const checkSquare =
+          puzzle.check && kings[puzzle.turn] ? kings[puzzle.turn] : null;
+        const captureSquare =
+          puzzle.last_capture && puzzle.last_move ? puzzle.last_move.to : null;
         const view: BoardView = {
           pieces,
-          flipped: false,
+          flipped: puzzle.turn === "black",
           selected: this.lichessPuzzleSelected,
           legal: puzzle.solved ? [] : puzzle.legal,
           lastMove: puzzle.last_move,
           hint: null,
           replayArrow: null,
-          captureSquare: null,
-          checkSquare: null,
+          captureSquare,
+          checkSquare,
           annotation: null,
           outcomeBadges: [],
           animation: null,
@@ -2440,9 +2716,20 @@ export class App {
     this.lichessPuzzleSelected = null;
     if (this.screen === "lichess-puzzles") this.renderLichessPuzzles();
     try {
-      const result = await lichessProfile({ op: "lichess_puzzle", mode });
+      const result = await lichessProfile({
+        op: "lichess_puzzle",
+        mode,
+        difficulty: this.lichessPuzzleDifficulty,
+      });
       if (result.puzzle && typeof result.puzzle === "object") {
         this.lichessPuzzle = result.puzzle as LichessPuzzle;
+        if (this.boardSoundEnabled) playBoardSound("start", true);
+        if (this.moveAnnounceEnabled) {
+          announceBoardMove(
+            `加载谜题，${sideLabel(this.lichessPuzzle.turn)}行棋`,
+            true,
+          );
+        }
       }
     } catch (error) {
       this.toast(`加载 Lichess 谜题失败：${(error as Error).message}`, "error");
@@ -2452,7 +2739,10 @@ export class App {
     }
   }
 
-  private async playLichessPuzzleMove(puzzle: LichessPuzzle, uci: string): Promise<void> {
+  private async playLichessPuzzleMove(
+    puzzle: LichessPuzzle,
+    uci: string,
+  ): Promise<void> {
     this.lichessPuzzleBusy = true;
     this.lichessPuzzleSelected = null;
     if (this.screen === "lichess-puzzles") this.renderLichessPuzzles();
@@ -2463,7 +2753,29 @@ export class App {
         move: uci,
       });
       if (result.puzzle && typeof result.puzzle === "object") {
-        this.lichessPuzzle = result.puzzle as LichessPuzzle;
+        const next = result.puzzle as LichessPuzzle;
+        this.lichessPuzzle = next;
+        const progressed =
+          next.id !== puzzle.id ||
+          Number(next.index ?? 0) > Number(puzzle.index ?? 0);
+        if (progressed && !next.wrong) {
+          const sound = next.solved
+            ? "end"
+            : next.check
+              ? "check"
+              : next.last_capture
+                ? "capture"
+                : "move";
+          playBoardSound(sound, this.boardSoundEnabled);
+          if (this.moveAnnounceEnabled) {
+            announceBoardMove(
+              next.solved
+                ? `回答正确，${next.last_san ?? "谜题完成"}`
+                : next.last_san ?? "回答正确",
+              true,
+            );
+          }
+        }
       }
     } catch (error) {
       this.toast(`提交谜题着法失败：${(error as Error).message}`, "error");

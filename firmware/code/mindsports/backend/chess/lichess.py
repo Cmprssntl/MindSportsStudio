@@ -298,8 +298,12 @@ class LichessClient:
         payload = self._request("GET", "/api/puzzle/daily")
         return payload if isinstance(payload, dict) else {}
 
-    def next_puzzle(self) -> dict[str, Any]:
-        payload = self._request("GET", "/api/puzzle/next")
+    def next_puzzle(self, *, difficulty: str = "") -> dict[str, Any]:
+        allowed = {"easiest", "easier", "normal", "harder", "hardest"}
+        path = "/api/puzzle/next"
+        if difficulty in allowed:
+            path += "?" + urllib.parse.urlencode({"difficulty": difficulty})
+        payload = self._request("GET", path)
         return payload if isinstance(payload, dict) else {}
 
 

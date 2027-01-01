@@ -3005,6 +3005,8 @@ class ChessGame:
         wrong: bool = False,
         message: str = "",
         last_move: dict[str, str] | None = None,
+        last_san: str | None = None,
+        last_capture: bool = False,
     ) -> dict[str, Any]:
         state = self._lichess_puzzle_state
         if state is None:
@@ -3030,12 +3032,19 @@ class ChessGame:
             "wrong": wrong,
             "message": message,
             "last_move": last_move,
+            "last_san": last_san,
+            "last_capture": bool(last_capture),
+            "check": board.is_check(),
         }
 
     def _lichess_puzzle(self, payload: dict[str, Any]) -> dict[str, Any]:
         client, _ = self._require_lichess()
         mode = str(payload.get("mode") or "daily").lower()
-        raw = client.daily_puzzle() if mode == "daily" else client.next_puzzle()
+        difficulty = str(payload.get("difficulty") or "").strip().lower()
+        if mode == "daily":
+            raw = client.daily_puzzle()
+        else:
+            raw = client.next_puzzle(difficulty=difficulty)
         parsed = lichess.parse_puzzle(raw)
         self._lichess_puzzle_state = {
             "id": parsed["id"],
@@ -3084,6 +3093,8 @@ class ChessGame:
                     last_move=None,
                 ),
             }
+        last_san = board.san(move)
+        last_capture = board.is_capture(move)
         board.push(move)
         index += 1
         # Apply the forced opponent reply from the solution automatically.
@@ -3093,6 +3104,8 @@ class ChessGame:
             except ValueError:
                 reply = None
             if reply is not None and reply in board.legal_moves:
+                last_san = board.san(reply)
+                last_capture = board.is_capture(reply)
                 board.push(reply)
                 index += 1
                 last_move = {
@@ -3106,6 +3119,8 @@ class ChessGame:
             "puzzle": self._lichess_puzzle_snapshot(
                 message="谜题已完成！" if solved else "",
                 last_move=last_move,
+                last_san=last_san,
+                last_capture=last_capture,
             ),
         }
 

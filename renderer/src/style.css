@@ -357,23 +357,45 @@ button.link-btn {
 }
 
 .square.last-move::before {
-  background: rgba(155, 199, 0, 0.412);
+  background: rgba(246, 208, 64, 0.46);
   opacity: 1;
 }
 
 .square.selected::before {
-  background: rgba(20, 85, 30, 0.502);
+  background: rgba(56, 189, 248, 0.56);
+  box-shadow: inset 0 0 0 max(3px, 0.42cqw) rgba(14, 165, 233, 0.95);
   opacity: 1;
+}
+
+.square.selected .piece {
+  filter: drop-shadow(0 0 0.7cqw rgba(14, 165, 233, 0.9));
 }
 
 .square.in-check::before {
   background: radial-gradient(
     circle at center,
-    rgba(255, 0, 0, 0.59) 0%,
-    rgba(255, 0, 0, 0.42) 35%,
-    rgba(255, 0, 0, 0) 70%
+    rgba(239, 68, 68, 0.94) 0%,
+    rgba(220, 38, 38, 0.66) 42%,
+    rgba(220, 38, 38, 0.18) 72%,
+    rgba(220, 38, 38, 0) 100%
   );
+  box-shadow: inset 0 0 0 max(3px, 0.38cqw) rgba(220, 38, 38, 0.85);
   opacity: 1;
+  animation: check-pulse 1.05s ease-in-out infinite;
+}
+
+.square.in-check .piece {
+  filter: drop-shadow(0 0 0.8cqw rgba(239, 68, 68, 0.95));
+}
+
+@keyframes check-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.72;
+  }
 }
 
 .square.capture-target::before {
@@ -392,11 +414,11 @@ button.link-btn {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 30%;
-  height: 30%;
+  width: 32%;
+  height: 32%;
   transform: translate(-50%, -50%);
   border-radius: 50%;
-  background: rgba(20, 85, 30, 0.196);
+  background: rgba(20, 85, 30, 0.42);
   z-index: 3;
   pointer-events: none;
 }
@@ -411,9 +433,9 @@ button.link-btn {
   background: radial-gradient(
     circle at center,
     transparent 0%,
-    transparent 77%,
-    rgba(20, 85, 0, 0.3) 80%,
-    rgba(20, 85, 0, 0.3) 100%
+    transparent 75%,
+    rgba(20, 85, 30, 0.55) 78%,
+    rgba(20, 85, 30, 0.55) 100%
   );
 }
 
@@ -2117,4 +2139,64 @@ input[type="range"] {
   gap: 8px;
   flex-wrap: wrap;
   margin-bottom: 10px;
+}
+
+.setup-source-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.readonly-value {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.custom-time-box {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.advanced-details {
+  margin: 8px 0 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+}
+
+.advanced-details > summary {
+  cursor: pointer;
+  user-select: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.advanced-details[open] > summary {
+  margin-bottom: 8px;
+}
+
+.puzzle-toolbar {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.puzzle-difficulty-field {
+  min-width: 230px;
+  flex: 1 1 230px;
 }

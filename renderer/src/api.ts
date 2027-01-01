@@ -43,6 +43,8 @@ export interface AppSettings {
   animation_ms?: number;
   auto_check_update?: boolean;
   auto_confirm_move?: boolean;
+  board_sound_enabled?: boolean;
+  move_announce_enabled?: boolean;
   lichess_api_token?: string;
   [key: string]: unknown;
 }
