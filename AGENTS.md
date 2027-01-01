@@ -375,7 +375,11 @@ packages from `firmware/code` (`package-dir = {"" = "firmware/code"}`).
    the select screen under the career panel with a reset button. Fetching
    puzzles replays recently served puzzle ids through
    `POST /api/puzzle/batch/solve` so the Lichess selector stops repeating them
-   (`next_puzzle(solved_ids=...)`, `PUZZLE_RECALL_LIMIT`). Voice announcements
+   (`next_puzzle(solved_ids=...)`, `PUZZLE_RECALL_LIMIT`). A completed puzzle
+   stays immutable until “下一题”; if the selector hands back the puzzle
+   currently in progress it keeps the player's progress instead of resetting
+   the board, and a board that was rolled back to its start while marked
+   solved is unlocked (`_puzzle_is_reset_to_start`). Voice announcements
    speak explicit from/to squares
    with Chinese rank numerals (`spokenMoveAnnouncement`) instead of raw SAN.
    Audio/announcements are played by the logic layer via `POST /api/audio/play`

@@ -149,6 +149,15 @@ def empty_career_stats() -> dict[str, Any]:
 PUZZLE_RECALL_LIMIT = 30
 
 
+def _puzzle_is_reset_to_start(state: dict[str, Any]) -> bool:
+    """True when a solved puzzle's board was rolled back to its start position."""
+    try:
+        start_fen = str(state.get("initial_fen") or "")
+        return bool(start_fen) and state["board"].fen() == start_fen
+    except Exception:  # noqa: BLE001 - defensive: never fail the move handler
+        return False
+
+
 def empty_puzzle_stats() -> dict[str, int]:
     """Lifetime Lichess puzzle training counters (persisted in chess_profiles.json)."""
     return {
@@ -3147,7 +3156,10 @@ class ChessGame:
         board = state["board"]
         solution = state["solution"]
         index = int(state["index"])
-        solved = index >= len(solution)
+        # ``solved`` must agree with the board: a snapshot that claims done
+        # while the puzzle was rolled back to its start (or with moves still
+        # remaining) leaves an unplayable locked board, so treat it as live.
+        solved = index >= len(solution) and not _puzzle_is_reset_to_start(state)
         turn = "white" if board.turn else "black"
         return {
             "id": state["id"],
@@ -3220,6 +3232,26 @@ class ChessGame:
             )
         parsed = lichess.parse_puzzle(raw)
         previous = self._lichess_puzzle_state
+        if (
+            previous is not None
+            and str(previous.get("id") or "") == str(parsed["id"])
+            and int(previous.get("index", 0)) > 0
+            and int(previous.get("index", 0)) < len(previous.get("solution") or [])
+        ):
+            # Lichess occasionally hands back the same puzzle we were already
+            # solving; fetching it again would reset the board back to the
+            # initial position for no reason. Keep the in-progress state.
+            return {
+                "ok": True,
+                "puzzle": self._lichess_puzzle_snapshot(),
+                "stats": self.store.puzzle_stats_view(),
+                "difficulty": {
+                    "requested": requested,
+                    "resolved": resolved_difficulty or None,
+                    "custom_rating": custom_rating,
+                    "account_puzzle_rating": account_puzzle_rating,
+                },
+            }
         if previous is not None:
             old_solution = previous.get("solution") or []
             if int(previous.get("index", 0)) < len(old_solution):
@@ -3236,6 +3268,7 @@ class ChessGame:
         self._lichess_puzzle_state = {
             "id": parsed["id"],
             "board": parsed["board"],
+            "initial_fen": parsed["board"].fen(),
             "solution": parsed["solution"],
             "index": 0,
             "rating": parsed.get("rating"),
@@ -3283,8 +3316,22 @@ class ChessGame:
         board = state["board"]
         solution = state["solution"]
         index = int(state["index"])
+        if index >= len(solution) and _puzzle_is_reset_to_start(state):
+            # The board was rolled back to its start position while the index
+            # still says "solved": that state locks the player out, so restore
+            # the puzzle to its initial live index.
+            index = 0
+            state["index"] = 0
+            state["completed_recorded"] = False
         if index >= len(solution):
-            return {"ok": True, "puzzle": self._lichess_puzzle_snapshot()}
+            # Already solved: keep the completed board immutable.
+            return {
+                "ok": True,
+                "puzzle": self._lichess_puzzle_snapshot(
+                    message="谜题已完成！点击“下一题”继续",
+                ),
+                "stats": self.store.puzzle_stats_view(),
+            }
         if move not in board.legal_moves:
             raise ValueError(f"illegal puzzle move: {raw}")
         expected = solution[index]

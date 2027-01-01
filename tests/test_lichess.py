@@ -893,6 +893,55 @@ class LichessTests(unittest.TestCase):
         self.assertIn("puzzle1", self.game._lichess_puzzle_solved_ids)
         self.assertIn("puzzle2", self.game._lichess_puzzle_solved_ids)
 
+    def test_solved_puzzle_stays_locked_until_next(self) -> None:
+        self.game.handle({"op": "lichess_status", "token": "good-token"})
+        self.game.handle({"op": "lichess_puzzle", "mode": "next"})
+        solved = self.game.handle({"op": "lichess_puzzle_move", "move": "h5f7"})
+        self.assertTrue(solved["puzzle"]["solved"])
+        # A move after completion must not mutate the puzzle or its counters.
+        again = self.game.handle({"op": "lichess_puzzle_move", "move": "d2d4"})
+        self.assertTrue(again["puzzle"]["solved"])
+        self.assertEqual(again["puzzle"]["legal"], [])
+        self.assertEqual(again["stats"], solved["stats"])
+        self.assertIn("下一题", again["puzzle"]["message"])
+
+    def test_reloading_in_progress_same_puzzle_keeps_progress(self) -> None:
+        # The selector occasionally hands back the puzzle currently being
+        # solved; loading it again must not roll the board back to move 0.
+        self.game.handle({"op": "lichess_status", "token": "good-token"})
+        self.game.handle({"op": "lichess_puzzle", "mode": "next"})
+        state = self.game._lichess_puzzle_state
+        self.assertIsNotNone(state)
+        # Simulate an in-progress multi-step puzzle (1 of 2 moves done).
+        state["solution"] = ["h5f7", "a7a6"]
+        state["index"] = 1
+        before = self.game._lichess_puzzle_snapshot()["fen"]
+        again = self.game.handle({"op": "lichess_puzzle", "mode": "next"})["puzzle"]
+        self.assertEqual(again["index"], 1)
+        self.assertEqual(again["fen"], before)
+        self.assertFalse(again["solved"])
+
+    def test_reset_to_start_is_playable_even_if_marked_solved(self) -> None:
+        # Regression for the reported "auto jump then cannot move" state: a
+        # solved puzzle whose board was rolled back to its start position must
+        # not lock the player out.
+        self.game.handle({"op": "lichess_status", "token": "good-token"})
+        self.game.handle({"op": "lichess_puzzle", "mode": "next"})
+        solved = self.game.handle({"op": "lichess_puzzle_move", "move": "h5f7"})
+        self.assertTrue(solved["puzzle"]["solved"])
+        state = self.game._lichess_puzzle_state
+        state["index"] = len(state["solution"])  # still "solved"
+        # Roll the board back to the start while leaving index=solved.
+        import chess as pychess
+
+        state["board"] = pychess.Board(state["initial_fen"])
+        snap = self.game._lichess_puzzle_snapshot()
+        # Snapshot must agree with the board: not solved, legal moves offered.
+        self.assertFalse(snap["solved"])
+        self.assertTrue(snap["legal"])
+        resumed = self.game.handle({"op": "lichess_puzzle_move", "move": "h5f7"})
+        self.assertTrue(resumed["puzzle"]["solved"])
+
 
 if __name__ == "__main__":
     unittest.main()
