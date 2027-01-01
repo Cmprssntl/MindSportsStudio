@@ -151,6 +151,117 @@ class LichessClient:
             raise LichessError(str(payload["error"]))
         return payload if isinstance(payload, dict) else {"ok": True}
 
+    def draw(self, game_id: str, *, accept: bool = True) -> dict[str, Any]:
+        gid = urllib.parse.quote(str(game_id), safe="")
+        answer = "yes" if accept else "no"
+        payload = self._request("POST", f"/api/board/game/{gid}/draw/{answer}")
+        if isinstance(payload, dict) and payload.get("error"):
+            raise LichessError(str(payload["error"]))
+        return payload if isinstance(payload, dict) else {"ok": True}
+
+    def open_game_stream(self, game_id: str, *, timeout: float = 60.0):
+        """Open the Board API NDJSON stream for one game."""
+        gid = urllib.parse.quote(str(game_id), safe="")
+        return self._stream_request(f"/api/board/game/{gid}/stream", timeout=timeout)
+
+    def iter_game_events(self, response):
+        """Yield parsed JSON events from a Board API stream response."""
+        try:
+            for raw in response:
+                line = raw.decode("utf-8", errors="replace").strip()
+                if not line:
+                    continue
+                try:
+                    payload = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(payload, dict):
+                    yield payload
+        finally:
+            try:
+                response.close()
+            except OSError:
+                pass
+
+    def _stream_request(self, path: str, timeout: float = 30.0):
+        url = f"{self.base_url}{path}"
+        request = urllib.request.Request(
+            url,
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "Accept": "application/x-ndjson",
+                "User-Agent": USER_AGENT,
+            },
+        )
+        try:
+            return urllib.request.urlopen(request, timeout=timeout)
+        except urllib.error.HTTPError as exc:
+            raw = ""
+            try:
+                raw = exc.read().decode("utf-8", errors="replace")
+            except OSError:
+                pass
+            message = ""
+            try:
+                payload = json.loads(raw) if raw else None
+                if isinstance(payload, dict):
+                    message = str(payload.get("error") or payload.get("message") or "")
+            except ValueError:
+                message = raw.strip()
+            if exc.code in {401, 403}:
+                raise LichessError(
+                    "Lichess API Token 无效、已过期或权限不足", status=exc.code
+                ) from exc
+            raise LichessError(
+                message or f"Lichess API 请求失败（HTTP {exc.code}）",
+                status=exc.code,
+            ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise LichessError(f"无法连接 Lichess API：{exc}") from exc
+
+    def first_game_event(self, game_id: str) -> dict[str, Any]:
+        """Open the Board API stream and read the initial gameFull/gameState event."""
+        gid = urllib.parse.quote(str(game_id), safe="")
+        response = self._stream_request(f"/api/board/game/{gid}/stream", timeout=15.0)
+        try:
+            for raw in response:
+                line = raw.decode("utf-8", errors="replace").strip()
+                if not line:
+                    continue
+                try:
+                    payload = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(payload, dict):
+                    return payload
+        finally:
+            try:
+                response.close()
+            except OSError:
+                pass
+        raise LichessError("Lichess 对局流没有返回初始状态")
+
+    def stream_game(self, game_id: str):
+        """Yield NDJSON events from the Lichess Board API game stream."""
+        gid = urllib.parse.quote(str(game_id), safe="")
+        response = self._stream_request(f"/api/board/game/{gid}/stream", timeout=30.0)
+        try:
+            for raw in response:
+                line = raw.decode("utf-8", errors="replace").strip()
+                if not line:
+                    continue
+                try:
+                    payload = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(payload, dict):
+                    yield payload
+        finally:
+            try:
+                response.close()
+            except OSError:
+                pass
+
     def daily_puzzle(self) -> dict[str, Any]:
         payload = self._request("GET", "/api/puzzle/daily")
         return payload if isinstance(payload, dict) else {}
@@ -271,3 +382,72 @@ def parse_puzzle(raw: Any) -> dict[str, Any]:
         "themes": list(puzzle.get("themes") or []),
         "game_id": game_data.get("id") or puzzle.get("gameId"),
     }
+
+
+def parse_board_event(event: Any, *, fallback_fen: str | None = None) -> dict[str, Any] | None:
+    """Normalise a Board API stream event (gameFull/gameState/gameEnd)."""
+    chess = require_chess()
+    if not isinstance(event, dict):
+        return None
+    kind = str(event.get("type") or "")
+    if kind == "gameFull":
+        state = event.get("state") if isinstance(event.get("state"), dict) else {}
+        initial = str(event.get("initialFen") or "startpos")
+        if initial in {"startpos", ""}:
+            initial = chess.STARTING_FEN
+        else:
+            try:
+                chess.Board(initial)
+            except ValueError:
+                initial = chess.STARTING_FEN
+        players: dict[str, Any] = {}
+        for color in ("white", "black"):
+            raw = event.get(color)
+            if isinstance(raw, dict):
+                players[color] = {
+                    "id": raw.get("id"),
+                    "name": raw.get("name") or raw.get("id") or color.capitalize(),
+                    "title": raw.get("title"),
+                    "rating": raw.get("rating"),
+                    "ai": raw.get("ai"),
+                }
+        return {
+            "type": "gameFull",
+            "game_id": str(event.get("id") or ""),
+            "initial_fen": initial,
+            "moves": str(state.get("moves") or "").split(),
+            "status": str(state.get("status") or "started"),
+            "winner": state.get("winner"),
+            "wtime": state.get("wtime"),
+            "btime": state.get("btime"),
+            "winc": state.get("winc"),
+            "binc": state.get("binc"),
+            "players": players,
+            "speed": event.get("speed"),
+            "rated": bool(event.get("rated")),
+            "variant": event.get("variant"),
+            "clock": event.get("clock"),
+        }
+    if kind == "gameState":
+        return {
+            "type": "gameState",
+            "initial_fen": fallback_fen,
+            "moves": str(event.get("moves") or "").split(),
+            "status": str(event.get("status") or "started"),
+            "winner": event.get("winner"),
+            "wtime": event.get("wtime"),
+            "btime": event.get("btime"),
+            "winc": event.get("winc"),
+            "binc": event.get("binc"),
+        }
+    if kind == "gameEnd":
+        return {
+            "type": "gameEnd",
+            "initial_fen": fallback_fen,
+            "moves": None,
+            "status": str(event.get("status") or "finished"),
+            "winner": event.get("winner"),
+        }
+    if kind == "opponentGone":
+        return {"type": "opponentGone", "gone": bool(event.get("gone")), "claimWinInSeconds": event.get("claimWinInSeconds")}
+    return None

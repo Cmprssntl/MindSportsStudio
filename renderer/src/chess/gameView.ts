@@ -36,6 +36,7 @@ export interface GameViewCallbacks {
   onSwitchMode: () => void;
   onBackTitle: () => void;
   onReselectSandbox: () => void;
+  onReselectSetup: () => void;
   onGameOver: () => void;
 }
 
@@ -787,7 +788,11 @@ export class ChessGameView {
     } else if (tool === "draw") {
       const ok = await this.performAction({ type: "offer_draw" });
       if (ok && this.session && !this.session.state.game_over) {
-        this.toast("对手拒绝了和棋请求", "warning");
+        if (this.session.state.external) {
+          this.toast("已向 Lichess 对手发出和棋请求", "info");
+        } else {
+          this.toast("对手拒绝了和棋请求", "warning");
+        }
       }
     } else if (tool === "resign") {
       const resignColor = this.resolveResignColor();
@@ -795,6 +800,10 @@ export class ChessGameView {
       if (!window.confirm(`确定要让${sideLabel(resignColor)}认输吗？`)) return;
       await this.performAction({ type: "resign", color: resignColor });
     } else if (tool === "rematch") {
+      if (state.external) {
+        this.callbacks.onReselectSetup();
+        return;
+      }
       if (state.mode === "sandbox") {
         // Sandbox rematch returns to the setup page so both sides, engines,
         // strength, time control and starting FEN can be changed before the
@@ -811,6 +820,7 @@ export class ChessGameView {
     if (!this.session) return null;
     const state = this.session.state;
     if (state.game_over) return null;
+    if (state.external) return state.player_color;
     if (state.mode === "career") return state.player_color;
     const humanColors = (["white", "black"] as const).filter(
       (color) => state.players[color]?.kind === "human",
@@ -849,19 +859,37 @@ export class ChessGameView {
 
   private renderBasicPanel(): void {
     const state = this.session.state;
-    const modeLabel =
+    const baseModeLabel =
       state.mode === "career"
         ? state.career_mode === "ranked"
           ? "生涯 · 排位"
           : "生涯 · 休闲"
         : "自由模式（沙盒）";
+    const modeLabel = state.external
+      ? `${state.mode === "career" ? "生涯" : "自由模式"} · Lichess 外部对弈`
+      : baseModeLabel;
     this.modeBadgeEl.textContent = modeLabel;
     const timeLabel =
       state.time_mode === "realtime"
         ? `${state.clock.minutes}+${state.clock.increment}`
         : "不限时";
     let detail = "";
-    if (state.mode === "career") {
+    if (state.external) {
+      const white = state.players.white;
+      const black = state.players.black;
+      detail = `
+        <div class="kv"><span>白方</span><b>${escapeHtml(white?.name ?? "白方")}${
+          white?.rating ? `（${white.rating}）` : ""
+        }</b></div>
+        <div class="kv"><span>黑方</span><b>${escapeHtml(black?.name ?? "黑方")}${
+          black?.rating ? `（${black.rating}）` : ""
+        }</b></div>
+        <div class="kv"><span>你的执子</span><b>${sideLabel(state.player_color)}</b></div>
+        <div class="kv"><span>Lichess 对局</span><b>${escapeHtml(
+          state.external_game_id ?? "—",
+        )}</b></div>
+      `;
+    } else if (state.mode === "career") {
       const opponentColor =
         state.engine_color ?? otherColor(state.player_color);
       const opponentName = state.players[opponentColor]?.name ?? "引擎";
@@ -898,9 +926,11 @@ export class ChessGameView {
     const hasHuman = (["white", "black"] as const).some(
       (color) => state.players[color]?.kind === "human",
     );
-    const sandbox = state.mode === "sandbox";
+    const external = Boolean(state.external);
+    const sandbox = state.mode === "sandbox" && !external;
     const pending = Boolean(state.pending_move);
     const canUndo =
+      !external &&
       !replaying &&
       !state.game_over &&
       !state.engine_thinking &&
@@ -945,14 +975,18 @@ export class ChessGameView {
         <button type="button" class="secondary" data-tool="flip">翻转棋盘</button>
         ${
           canRematch
-            ? `<button type="button" class="primary action-wide" data-tool="rematch">开始下一局</button>`
+            ? `<button type="button" class="primary action-wide" data-tool="rematch">${
+                external ? "返回对局设置" : "开始下一局"
+              }</button>`
             : ""
         }
       </div>
       ${
-        state.mode === "career" && !state.game_over
-          ? `<div class="muted small panel-note">生涯模式：对局结束后可开始下一局、查看引擎分析与回放评注。</div>`
-          : ""
+        external
+          ? `<div class="muted small panel-note">Lichess 外部对弈：走子与认输通过 Board API 提交，对手走子会自动同步；不支持本地悔棋/提示/暂停。</div>`
+          : state.mode === "career" && !state.game_over
+            ? `<div class="muted small panel-note">生涯模式：对局结束后可开始下一局、查看引擎分析与回放评注。</div>`
+            : ""
       }
     `;
   }
@@ -1240,7 +1274,7 @@ export class ChessGameView {
 
   private renderCalibrationPanel(): void {
     const state = this.session.state;
-    if (state.mode !== "sandbox") {
+    if (state.mode !== "sandbox" || state.external) {
       this.calibrationPanelEl.innerHTML = "";
       return;
     }
@@ -1340,8 +1374,11 @@ export class ChessGameView {
     const info = state.players[color];
     const name = info?.name || (info?.kind === "human" ? "玩家" : sideLabel(color));
     const kindLabel = info?.kind === "human" ? "人类" : "引擎";
-    const ratingText =
-      state.mode === "career" && color === state.engine_color
+    const ratingText = state.external
+      ? info?.rating
+        ? `等级分 ${info.rating}`
+        : ""
+      : state.mode === "career" && color === state.engine_color
         ? `参考等级分 ${state.opponent_rating ?? info?.rating ?? "—"}`
         : state.mode === "career"
           ? `等级分 ${info?.rating ?? state.rating ?? "—"}`
@@ -1454,6 +1491,10 @@ export class ChessGameView {
     }
     if (state.pending_move) {
       const pending = state.pending_move;
+      if (state.external) {
+        this.statusEl.textContent = `${sideLabel(pending.color)} · 着子待确认（点击“确认”提交到 Lichess，或“撤销”取消）`;
+        return;
+      }
       this.statusEl.textContent = state.clock.enabled
         ? `${sideLabel(pending.color)} · 着子待确认（棋钟继续计时，点击“确认”后停钟）`
         : `${sideLabel(pending.color)} · 着子待确认（点击“确认”完成着子，或“撤销”取消）`;
@@ -1464,11 +1505,19 @@ export class ChessGameView {
       this.statusEl.textContent = `${sideLabel(state.turn)}（${name}）思考中…`;
       return;
     }
-    const sideInfo = state.players[state.turn];
-    const who =
-      sideInfo?.kind === "human"
-        ? `${sideLabel(state.turn)} · 你的回合`
-        : `${sideLabel(state.turn)}走棋`;
+    let who: string;
+    if (state.external) {
+      who =
+        state.turn === state.player_color
+          ? `${sideLabel(state.turn)} · 你的回合（Lichess）`
+          : `${sideLabel(state.turn)} · 等待 Lichess 对手走子`;
+    } else {
+      const sideInfo = state.players[state.turn];
+      who =
+        sideInfo?.kind === "human"
+          ? `${sideLabel(state.turn)} · 你的回合`
+          : `${sideLabel(state.turn)}走棋`;
+    }
     let text = state.in_check ? `${who} · 将军!` : who;
     if (state.hint && state.hint_allowed) text += ` · 提示：${state.hint.san}`;
     this.statusEl.textContent = text;
@@ -1496,7 +1545,9 @@ export class ChessGameView {
     const headline = this.resultHeadline(state);
     let detail = "";
     const last = state.last_result;
-    if (state.mode === "career" && last) {
+    if (state.external) {
+      detail = `Lichess 外部对弈${state.external_game_id ? ` · 对局 ${state.external_game_id}` : ""} · 结果已从 Lichess 同步（不影响本地生涯数据）`;
+    } else if (state.mode === "career" && last) {
       const outcomeLabel =
         last.result === "win" ? "胜" : last.result === "loss" ? "负" : "和";
       if (state.career_mode === "ranked") {
@@ -1528,9 +1579,11 @@ export class ChessGameView {
       <div class="result-detail">${escapeHtml(detail)}</div>
       ${summary}
       <div class="muted small">${
-        state.mode === "career"
-          ? "对局已记录到生涯数据，可在右侧开始下一局或查看对局分析。"
-          : "可在右侧“开始下一局”重新选择参数。"
+        state.external
+          ? "可在右侧“返回对局设置”选择其他 Lichess 对局或返回本地对局。"
+          : state.mode === "career"
+            ? "对局已记录到生涯数据，可在右侧开始下一局或查看对局分析。"
+            : "可在右侧“开始下一局”重新选择参数。"
       }</div>
     `;
   }
@@ -1656,8 +1709,9 @@ export class ChessGameView {
         }</span>
       </div>
     `;
-    const tip =
-      state.mode === "career" && !state.game_over
+    const tip = state.external
+      ? "Lichess 外部对弈：点击任意着法可回放该局面。"
+      : state.mode === "career" && !state.game_over
         ? "生涯模式：可回放棋谱；对局结束后才能查看引擎分析与评注。"
         : "点击任意着法可回放该局面；回放时棋盘输入锁定。";
     this.movesPanelEl.innerHTML = `

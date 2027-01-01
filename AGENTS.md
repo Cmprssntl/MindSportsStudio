@@ -297,8 +297,21 @@ packages from `firmware/code` (`package-dir = {"" = "firmware/code"}`).
    `lichess_api_token` (validated only after `/api/account` succeeds) and profile
    ops `lichess_status`/`lichess_games`/`lichess_challenge_ai`/`lichess_move`/
    `lichess_resign`/`lichess_puzzle`/`lichess_puzzle_move` backed by
-   `backend/chess/lichess.py` (`MINDSPORTS_LICHESS_API_URL` test override); the
-   renderer enables Lichess games/puzzles pages only while the token is valid.
+   `backend/chess/lichess.py` (`MINDSPORTS_LICHESS_API_URL` test override).
+   Lichess has no standalone games page: career/sandbox setup offers a
+   “Lichess 外部对弈” source that starts a session with `external:"lichess"`
+   plus `lichess_game_id` (attach an ongoing game) or `lichess_challenge`
+   (challenge Lichess AI). Such sessions are implemented by
+   `backend/chess/external.py` (`LichessBoardSession`), expose the regular
+   `snapshot()`/`apply()` protocol with `external:true`, sync moves/status/clocks
+   through the Board API NDJSON stream, support staged confirm/cancel, move,
+   resign and draw, never mutate local career stats/history, and are not
+   persisted as `active_career`. Lichess puzzles remain a standalone page on the
+   chess select screen immediately before 设置, and both external play and
+   puzzles stay disabled until the token is validated. The Tk user layer
+   (`frontend/window.py`) forwards Ctrl+V / Shift+Insert from the Tk clipboard
+   via `Input.insertText`, plus Ctrl+C/X/A, so inputs such as the token field
+   support paste.
    ACPL (`avg_cp_loss`) averages each move's
    optimal-solution evaluation gap (`loss_cp` = max(0, optimal POV eval −
    post-move POV eval)) and is recomputed for career and sandbox games when

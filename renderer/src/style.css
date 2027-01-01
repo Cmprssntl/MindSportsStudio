@@ -2060,6 +2060,44 @@ input[type="range"] {
   flex-wrap: wrap;
 }
 
+.lichess-row.selectable {
+  width: 100%;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.lichess-row.selectable:hover {
+  border-color: #2f8f72;
+}
+
+.setup-source-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.section-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.section-divider::before,
+.section-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
 .lichess-board {
   max-width: 520px;
   margin: 0 auto;

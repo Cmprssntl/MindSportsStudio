@@ -114,7 +114,7 @@ MindSportsStudio/
 - 更新界面：通用设置提供“检查更新/安装更新”和 `auto_check_update` 开关（默认关闭，
   开启后每次启动自动检查一次，有更新时提示）；手动检查始终反馈结果。
 - 着子确认：默认走子后先进入待确认状态，棋钟继续计时；点击棋钟旁的“确认”才完成着子并停钟，点击“撤销”可撤回未确认着子且不计入悔棋。通讯棋没有棋钟但也有确认/撤销按钮。设置中可开启 `auto_confirm_move` 自动确认。
-- Lichess 适配（可选）：在设置页填入并验证 Lichess API Token（保存在 `data/settings.json`）后启用 Lichess 对局与谜题页面，支持查看进行中对局、在 Lichess 上走子/认输、与电脑开始新对局以及每日/随机谜题；Token 无效或未验证时功能保持禁用。
+- Lichess 适配（可选）：在设置页填入并验证 Lichess API Token（保存在 `data/settings.json`，支持 Ctrl+V 粘贴）后，可在生涯/自由模式的“对局来源”中切换到“Lichess 外部对弈”，通过 Board API 选择进行中的 Lichess 对局，或与 Lichess 电脑开始新对局；棋盘通过 Board API 状态流同步对手走子并支持走子确认、认输与和棋请求（不影响本地生涯等级分/统计）。Lichess 谜题作为独立页面位于选择页“设置”之前，提供每日/随机谜题。Token 无效或未验证时外部对弈与谜题功能保持禁用。
 
 ### 内置无头 Chromium 内核
 

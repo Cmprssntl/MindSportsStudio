@@ -343,6 +343,10 @@ export interface ChessSnapshot {
   reminder_at: number;
   pgn: string;
   error: string;
+  external?: boolean;
+  external_platform?: string | null;
+  external_game_id?: string | null;
+  external_url?: string | null;
 }
 
 export interface SessionView {

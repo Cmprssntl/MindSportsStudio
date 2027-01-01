@@ -33,6 +33,7 @@ class FakeLichessHandler(BaseHTTPRequestHandler):
     requests: list[dict] = []
     valid_token = "good-token"
     account_username = "tester"
+    stream_events: dict[str, list[dict]] = {}
 
     def log_message(self, format: str, *args) -> None:  # noqa: A002
         pass
@@ -127,6 +128,19 @@ class FakeLichessHandler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if self.path.startswith("/api/board/game/") and self.path.endswith("/stream"):
+            gid = self.path[len("/api/board/game/") : -len("/stream")].strip("/")
+            events = self.__class__.stream_events.get(gid)
+            if events is None:
+                self._send(404, {"error": "not found"})
+                return
+            body = ("\n".join(json.dumps(item) for item in events) + "\n").encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         self._send(404, {"error": "not found"})
 
     def do_POST(self) -> None:  # noqa: N802
@@ -175,6 +189,56 @@ class LichessTests(unittest.TestCase):
         self._old_token = os.environ.pop("MINDSPORTS_LICHESS_TOKEN", None)
         self.addCleanup(self._restore_env, "MINDSPORTS_LICHESS_TOKEN", self._old_token)
         FakeLichessHandler.requests = []
+        FakeLichessHandler.stream_events = {
+            "stream1": [
+                {
+                    "type": "gameFull",
+                    "id": "stream1",
+                    "rated": False,
+                    "speed": "blitz",
+                    "variant": {"key": "standard"},
+                    "clock": {"initial": 300, "increment": 0},
+                    "white": {"id": "testerid", "name": "tester", "rating": 2100},
+                    "black": {
+                        "id": "stockfish",
+                        "name": "Stockfish level 2",
+                        "rating": 1800,
+                        "ai": 2,
+                    },
+                    "state": {
+                        "type": "gameState",
+                        "moves": "",
+                        "status": "started",
+                        "wtime": 300000,
+                        "btime": 300000,
+                    },
+                }
+            ],
+            "newgame1": [
+                {
+                    "type": "gameFull",
+                    "id": "newgame1",
+                    "rated": False,
+                    "speed": "blitz",
+                    "variant": {"key": "standard"},
+                    "clock": {"initial": 300, "increment": 2},
+                    "white": {"id": "testerid", "name": "tester", "rating": 2100},
+                    "black": {
+                        "id": "stockfish",
+                        "name": "Stockfish level 3",
+                        "rating": 1900,
+                        "ai": 3,
+                    },
+                    "state": {
+                        "type": "gameState",
+                        "moves": "",
+                        "status": "started",
+                        "wtime": 300000,
+                        "btime": 300000,
+                    },
+                }
+            ],
+        }
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), FakeLichessHandler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -284,6 +348,121 @@ class LichessTests(unittest.TestCase):
                 for item in FakeLichessHandler.requests
             )
         )
+
+    def test_external_session_attach_move_sync_and_resign(self) -> None:
+        self.game.handle({"op": "lichess_status", "token": "good-token"})
+        session = self.game.create_session(
+            {
+                "mode": "career",
+                "career_mode": "ranked",
+                "external": "lichess",
+                "lichess_game_id": "stream1",
+            }
+        )
+        self.addCleanup(session.close)
+        view = session.snapshot()
+        self.assertTrue(view["external"])
+        self.assertEqual(view["external_platform"], "lichess")
+        self.assertEqual(view["external_game_id"], "stream1")
+        self.assertEqual(view["player_color"], "white")
+        self.assertEqual(view["players"]["white"]["name"], "tester")
+        self.assertEqual(view["players"]["black"]["kind"], "engine")
+        self.assertTrue(view["clock"]["enabled"])
+        self.assertTrue(any(move["uci"] == "e2e4" for move in view["legal"]))
+        # An external career game must not appear as a local resumable career.
+        self.assertIsNone(self.game.active_career_view())
+
+        staged = session.apply(
+            {"type": "move", "from": "e2", "to": "e4", "defer": True}
+        )
+        self.assertEqual(staged["pending_move"]["uci"], "e2e4")
+        self.assertEqual(staged["moves"], [])
+        self.assertFalse(
+            any(
+                item["path"] == "/api/board/game/stream1/move/e2e4"
+                for item in FakeLichessHandler.requests
+            )
+        )
+
+        confirmed = session.apply({"type": "confirm_move"})
+        self.assertIsNone(confirmed["pending_move"])
+        self.assertEqual([move["uci"] for move in confirmed["moves"]], ["e2e4"])
+        self.assertTrue(
+            any(
+                item["path"] == "/api/board/game/stream1/move/e2e4"
+                for item in FakeLichessHandler.requests
+            )
+        )
+
+        # The opponent replies on Lichess; refreshing applies the new state.
+        FakeLichessHandler.stream_events["stream1"] = [
+            {
+                "type": "gameState",
+                "moves": "e2e4 e7e5",
+                "status": "started",
+                "wtime": 294000,
+                "btime": 296000,
+            }
+        ]
+        synced = session.apply({"type": "refresh"})
+        self.assertEqual(
+            [move["uci"] for move in synced["moves"]], ["e2e4", "e7e5"]
+        )
+        self.assertEqual(synced["turn"], "white")
+        self.assertEqual(synced["last_move"]["from"], "e7")
+        self.assertTrue(synced["legal"])
+
+        resigned = session.apply({"type": "resign"})
+        self.assertTrue(resigned["game_over"])
+        self.assertEqual(resigned["outcome"]["winner"], "black")
+        self.assertEqual(resigned["outcome"]["reason"], "resignation")
+        self.assertTrue(
+            any(
+                item["path"] == "/api/board/game/stream1/resign"
+                for item in FakeLichessHandler.requests
+            )
+        )
+
+    def test_external_session_challenge_ai(self) -> None:
+        self.game.handle({"op": "lichess_status", "token": "good-token"})
+        session = self.game.create_session(
+            {
+                "mode": "sandbox",
+                "external": "lichess",
+                "lichess_challenge": {
+                    "level": 3,
+                    "minutes": 5,
+                    "increment": 2,
+                    "color": "black",
+                },
+            }
+        )
+        self.addCleanup(session.close)
+        self.assertEqual(session.game_id, "newgame1")
+        view = session.snapshot()
+        self.assertTrue(view["external"])
+        self.assertEqual(view["mode"], "sandbox")
+        self.assertEqual(view["players"]["black"]["kind"], "engine")
+        request = next(
+            item
+            for item in FakeLichessHandler.requests
+            if item["path"] == "/api/challenge/ai"
+        )
+        form = urllib.parse.parse_qs(request["body"])
+        self.assertEqual(form["level"], ["3"])
+        self.assertEqual(form["clock.limit"], ["300"])
+        self.assertEqual(form["clock.increment"], ["2"])
+        self.assertEqual(form["color"], ["black"])
+
+    def test_external_session_requires_token(self) -> None:
+        with self.assertRaises(ValueError):
+            self.game.create_session(
+                {
+                    "mode": "sandbox",
+                    "external": "lichess",
+                    "lichess_game_id": "stream1",
+                }
+            )
 
     def test_puzzle_daily_move_wrong_then_solved_and_next(self) -> None:
         self.game.handle({"op": "lichess_status", "token": "good-token"})

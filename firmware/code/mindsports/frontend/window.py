@@ -108,6 +108,8 @@ class RenderWindow:
         self.canvas.bind("<Configure>", self._on_configure)
         self.root.bind("<KeyPress>", self._on_key_press)
         self.root.bind("<KeyRelease>", self._on_key_release)
+        self.canvas.bind("<Control-v>", self._on_paste_event)
+        self.root.bind("<Control-v>", self._on_paste_event)
 
         self.root.update_idletasks()
         width = max(320, self.canvas.winfo_width())
@@ -263,11 +265,80 @@ class RenderWindow:
             },
         )
 
+    def _read_clipboard(self) -> str:
+        """Read text from the system clipboard (X11/Windows/macOS via Tk)."""
+        for target in ("UTF8_STRING", "STRING"):
+            try:
+                value = self.root.clipboard_get(type=target)
+            except Exception:  # noqa: BLE001 - unsupported selection type
+                continue
+            if isinstance(value, str) and value:
+                return value
+        try:
+            value = self.root.clipboard_get()
+            if isinstance(value, str):
+                return value
+        except Exception:  # noqa: BLE001 - empty/unavailable clipboard
+            pass
+        return ""
+
+    def _dispatch_key_shortcut(self, event: Any, key: str, code: str, vk: int, modifiers: int, commands: list[str] | None = None) -> None:
+        params: dict[str, Any] = {
+            "type": "keyDown",
+            "key": key,
+            "code": code,
+            "windowsVirtualKeyCode": vk,
+            "nativeVirtualKeyCode": vk,
+            "modifiers": modifiers,
+        }
+        if commands:
+            params["commands"] = commands
+        self.client.post("Input.dispatchKeyEvent", params)
+        self.client.post(
+            "Input.dispatchKeyEvent",
+            {
+                "type": "keyUp",
+                "key": key,
+                "code": code,
+                "windowsVirtualKeyCode": vk,
+                "nativeVirtualKeyCode": vk,
+                "modifiers": modifiers,
+            },
+        )
+
     def _on_key_press(self, event: Any) -> None:
         if self._closing:
             return
         modifiers = _modifiers(int(event.state))
         keysym = str(event.keysym)
+        control = bool(modifiers & 0x2)
+        shift = bool(modifiers & 0x8)
+        if control or (shift and keysym in {"Insert", "Delete"}):
+            lower = keysym.lower()
+            paste = (control and lower == "v") or (shift and keysym == "Insert")
+            if paste:
+                text = self._read_clipboard()
+                if text:
+                    self.client.post("Input.insertText", {"text": text})
+                return
+            copy = (control and lower == "c") or (control and keysym == "Insert")
+            if copy:
+                self._dispatch_key_shortcut(event, "c", "KeyC", 67, modifiers, ["copy"])
+                return
+            cut = (control and lower == "x") or (shift and keysym == "Delete")
+            if cut:
+                self._dispatch_key_shortcut(event, "x", "KeyX", 88, modifiers, ["cut"])
+                return
+            if control and lower == "a":
+                self._dispatch_key_shortcut(event, "a", "KeyA", 65, modifiers, ["selectAll"])
+                return
+            if len(keysym) == 1 and keysym.isalpha():
+                upper = keysym.upper()
+                vk = ord(upper)
+                self._dispatch_key_shortcut(
+                    event, lower, f"Key{upper}", vk, modifiers
+                )
+                return
         if keysym in _SPECIAL_KEYS:
             key, code, vk = _SPECIAL_KEYS[keysym]
             params: dict[str, Any] = {
@@ -285,6 +356,14 @@ class RenderWindow:
         char = str(event.char or "")
         if len(char) == 1 and ord(char) >= 32 and not (modifiers & 0x3):
             self.client.post("Input.insertText", {"text": char})
+
+    def _on_paste_event(self, event: Any) -> str:
+        if self._closing:
+            return "break"
+        text = self._read_clipboard()
+        if text:
+            self.client.post("Input.insertText", {"text": text})
+        return "break"
 
     def _on_key_release(self, event: Any) -> None:
         if self._closing:

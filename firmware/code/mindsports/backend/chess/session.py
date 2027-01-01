@@ -830,6 +830,10 @@ class SessionConfig:
     player_name: str = "human"
     casual_rating: int | None = None  # chosen machine strength in casual career
     engine_strength: dict[str, Any] | None = None  # optional engine overrides in casual
+    external: str = "local"  # local | lichess
+    lichess_game_id: str = ""  # attach to an ongoing Lichess game
+    lichess_challenge: dict[str, Any] | None = None  # or challenge Lichess AI
+    lichess_color: str = ""  # optional color hint from a challenge response
 
 
 class ChessSession:
@@ -2481,6 +2485,10 @@ class ChessSession:
             "reminder_at": self._reminder_at,
             "pgn": getattr(self, "_pgn", ""),
             "error": self._error,
+            "external": False,
+            "external_platform": None,
+            "external_game_id": None,
+            "external_url": None,
             "_meta": {
                 "mode": self.mode,
                 "career_mode": self.career_mode if self.mode == "career" else None,
@@ -2619,6 +2627,8 @@ class ChessGame:
             for session in self._sessions.values():
                 if getattr(session, "mode", None) != "career":
                     continue
+                if getattr(session, "external", False):
+                    continue
                 if getattr(session, "_game_over", True) or getattr(session, "_closed", True):
                     continue
                 snap = session.snapshot()
@@ -2649,7 +2659,14 @@ class ChessGame:
                 ]
             for sid in old_ids:
                 self.close_session(sid)
-        session = ChessSession(self.store, cfg, on_event=self._on_event)
+        if cfg.external == "lichess":
+            from .external import LichessBoardSession
+
+            session: Any = LichessBoardSession(
+                self.store, cfg, on_event=self._on_event
+            )
+        else:
+            session = ChessSession(self.store, cfg, on_event=self._on_event)
         with self._lock:
             self._sessions[session.session_id] = session
         return session
@@ -3180,4 +3197,12 @@ def _config_from_dict(raw: dict[str, Any]) -> SessionConfig:
             if isinstance(raw.get("engine_strength"), dict)
             else None
         ),
+        external=str(raw.get("external") or "local").lower(),
+        lichess_game_id=str(raw.get("lichess_game_id") or ""),
+        lichess_challenge=(
+            dict(raw.get("lichess_challenge"))
+            if isinstance(raw.get("lichess_challenge"), dict)
+            else None
+        ),
+        lichess_color=str(raw.get("lichess_color") or ""),
     )
