@@ -379,8 +379,11 @@ packages from `firmware/code` (`package-dir = {"" = "firmware/code"}`).
    stays immutable until “下一题”; if the selector hands back the puzzle
    currently in progress it keeps the player's progress instead of resetting
    the board, and a board that was rolled back to its start while marked
-   solved is unlocked (`_puzzle_is_reset_to_start`). Voice announcements
-   speak explicit from/to squares
+   solved is unlocked (`_puzzle_is_reset_to_start`). The puzzle board's
+   orientation is fixed to `solver_color` (the colour the solver moved first),
+   never derived from the live `turn`: after the last move the turn flips and
+   the renderer used to rotate the whole board 180° on completion. Voice
+   announcements speak explicit from/to squares
    with Chinese rank numerals (`spokenMoveAnnouncement`) instead of raw SAN.
    Audio/announcements are played by the logic layer via `POST /api/audio/play`
    (see invariant 11), not browser Web Audio/SpeechSynthesis.

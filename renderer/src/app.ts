@@ -2876,7 +2876,7 @@ export class App {
           hint && !puzzle.solved && hint.from ? hint.from : null;
         const view: BoardView = {
           pieces,
-          flipped: puzzle.turn === "black",
+          flipped: (puzzle.solver_color ?? puzzle.turn) === "black",
           selected: this.lichessPuzzleSelected,
           legal: puzzle.solved ? [] : puzzle.legal,
           lastMove: puzzle.last_move,

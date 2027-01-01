@@ -3165,6 +3165,11 @@ class ChessGame:
             "id": state["id"],
             "fen": board.fen(),
             "turn": turn,
+            # Orientation of the puzzle board: the colour the solver started
+            # with. ``turn`` flips after the last move (and after the forced
+            # opponent reply), so the renderer must not derive ``flipped``
+            # from it or the whole board rotates 180° on completion.
+            "solver_color": state.get("solver_color") or turn,
             "pieces": board_to_snapshot(board),
             "legal": [] if solved else legal_move_list(board),
             "rating": state.get("rating"),
@@ -3269,6 +3274,9 @@ class ChessGame:
             "id": parsed["id"],
             "board": parsed["board"],
             "initial_fen": parsed["board"].fen(),
+            # The colour the solver moves first; fixes the board orientation
+            # for the whole puzzle regardless of later turn flips.
+            "solver_color": "white" if parsed["board"].turn else "black",
             "solution": parsed["solution"],
             "index": 0,
             "rating": parsed.get("rating"),

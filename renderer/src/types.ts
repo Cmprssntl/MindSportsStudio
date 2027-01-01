@@ -400,6 +400,8 @@ export interface LichessPuzzle {
   id: string;
   fen: string;
   turn: "white" | "black";
+  /** Fixed orientation colour: the side the solver moves first. */
+  solver_color?: "white" | "black";
   pieces: SnapshotPiece[];
   legal: LegalMove[];
   rating: number | null;

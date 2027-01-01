@@ -893,6 +893,25 @@ class LichessTests(unittest.TestCase):
         self.assertIn("puzzle1", self.game._lichess_puzzle_solved_ids)
         self.assertIn("puzzle2", self.game._lichess_puzzle_solved_ids)
 
+    def test_puzzle_orientation_uses_solver_color(self) -> None:
+        # Regression: board orientation must stay fixed to the solver's first
+        # colour; after the final move the turn flips and the whole board used
+        # to rotate 180° ("棋盘突然变成其他形式").
+        self.game.handle({"op": "lichess_status", "token": "good-token"})
+        started = self.game.handle({"op": "lichess_puzzle", "mode": "next"})["puzzle"]
+        self.assertEqual(started["solver_color"], "white")
+        self.assertEqual(started["turn"], "white")
+        solved = self.game.handle({"op": "lichess_puzzle_move", "move": "h5f7"})["puzzle"]
+        self.assertTrue(solved["solved"])
+        self.assertEqual(solved["solver_color"], "white")
+        # Turn flips to black after the mating move, but the view must not flip.
+        self.assertEqual(solved["turn"], "black")
+
+        # A black-to-move puzzle keeps the solver colour black through completion.
+        state = self.game._lichess_puzzle_state
+        state["solver_color"] = "black"
+        self.assertEqual(self.game._lichess_puzzle_snapshot()["solver_color"], "black")
+
     def test_solved_puzzle_stays_locked_until_next(self) -> None:
         self.game.handle({"op": "lichess_status", "token": "good-token"})
         self.game.handle({"op": "lichess_puzzle", "mode": "next"})
