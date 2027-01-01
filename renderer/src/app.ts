@@ -2901,6 +2901,10 @@ export class App {
       this.toast("请先在设置中配置并验证有效的 Lichess API Token", "warning");
       return;
     }
+    // Explicit user-initiated load: drop the previous puzzle view right away
+    // so a late/stale snapshot can never keep the old (e.g. solved, locked)
+    // board on screen and block moves.
+    this.lichessPuzzle = null;
     this.lichessPuzzleBusy = true;
     this.lichessPuzzleSelected = null;
     this.lichessPuzzleHint = null;
@@ -2921,33 +2925,15 @@ export class App {
         if (this.screen === "select") this.renderSelect();
       }
       if (result.puzzle && typeof result.puzzle === "object") {
-        const loaded = result.puzzle as LichessPuzzle;
-        const current = this.lichessPuzzle;
-        if (
-          current &&
-          loaded.id === current.id &&
-          !loaded.solved &&
-          current.index > 0 &&
-          (!loaded.index || loaded.index === 0)
-        ) {
-          // Same puzzle handed back at its start position: never roll the
-          // player's progress backwards.
-          this.toast("已保持在当前谜题进度", "info");
-        } else if (current && current.index > 0 && loaded.id !== current.id) {
-          // A late response from an older request must never replace the
-          // player's in-progress puzzle (even if it reports a solved state).
-          this.toast("已保持在当前谜题进度", "info");
-        } else {
-          this.lichessPuzzle = loaded;
-          this.lichessPuzzleSelected = null;
-          this.lichessPuzzleHint = null;
-          if (this.boardSoundEnabled) playBoardSound("start", true);
-          if (this.moveAnnounceEnabled) {
-            announceBoardMove(
-              `加载谜题，${sideLabel(this.lichessPuzzle.turn)}行棋`,
-              true,
-            );
-          }
+        this.lichessPuzzle = result.puzzle as LichessPuzzle;
+        this.lichessPuzzleSelected = null;
+        this.lichessPuzzleHint = null;
+        if (this.boardSoundEnabled) playBoardSound("start", true);
+        if (this.moveAnnounceEnabled) {
+          announceBoardMove(
+            `加载谜题，${sideLabel(this.lichessPuzzle.turn)}行棋`,
+            true,
+          );
         }
       }
     } catch (error) {
@@ -2979,19 +2965,6 @@ export class App {
         const next = result.puzzle as LichessPuzzle;
         // Ignore a late response that belongs to a puzzle we already left.
         if (next.id !== puzzle.id || next.id !== this.lichessPuzzle?.id) {
-          return;
-        }
-        // A response that rolls the same puzzle back to its start without
-        // being an explicit reset do not wipe the player's progress.
-        const current = this.lichessPuzzle;
-        if (
-          current &&
-          next.id === current.id &&
-          current.index > 0 &&
-          Number(next.index ?? 0) < current.index &&
-          !next.solved &&
-          !next.wrong
-        ) {
           return;
         }
         this.lichessPuzzle = next;

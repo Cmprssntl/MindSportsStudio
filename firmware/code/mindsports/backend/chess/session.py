@@ -3232,9 +3232,18 @@ class ChessGame:
             )
         parsed = lichess.parse_puzzle(raw)
         previous = self._lichess_puzzle_state
+        # Remember recently served puzzles so the selector stops repeating them.
+        new_id = str(parsed["id"])
+        recent = [
+            puzzle_id
+            for puzzle_id in self._lichess_puzzle_solved_ids
+            if puzzle_id != new_id
+        ]
+        recent.append(new_id)
+        self._lichess_puzzle_solved_ids = recent[-PUZZLE_RECALL_LIMIT:]
         if (
             previous is not None
-            and str(previous.get("id") or "") == str(parsed["id"])
+            and str(previous.get("id") or "") == new_id
             and int(previous.get("index", 0)) > 0
             and int(previous.get("index", 0)) < len(previous.get("solution") or [])
         ):
@@ -3256,15 +3265,6 @@ class ChessGame:
             old_solution = previous.get("solution") or []
             if int(previous.get("index", 0)) < len(old_solution):
                 self.store.record_puzzle_skip()
-        # Remember recently served puzzles so the selector stops repeating them.
-        new_id = str(parsed["id"])
-        recent = [
-            puzzle_id
-            for puzzle_id in self._lichess_puzzle_solved_ids
-            if puzzle_id != new_id
-        ]
-        recent.append(new_id)
-        self._lichess_puzzle_solved_ids = recent[-PUZZLE_RECALL_LIMIT:]
         self._lichess_puzzle_state = {
             "id": parsed["id"],
             "board": parsed["board"],
