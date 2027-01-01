@@ -2021,6 +2021,10 @@ input[type="range"] {
   align-items: end;
 }
 
+.lichess-form-grid.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .lichess-challenge-btn {
   display: flex;
   align-items: flex-end;

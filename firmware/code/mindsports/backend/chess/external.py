@@ -12,6 +12,7 @@ from __future__ import annotations
 import threading
 import time
 import uuid
+from types import SimpleNamespace
 from typing import Any
 
 from . import (
@@ -93,9 +94,28 @@ class LichessBoardSession:
         self._account_id = str(self._account.get("id") or "")
         self._account_name = str(self._account.get("username") or "")
 
+        self._player_name = str(getattr(config, "player_name", "") or "human")
         game_id = str(getattr(config, "lichess_game_id", "") or "").strip()
         color_hint = str(getattr(config, "lichess_color", "") or "").strip().lower()
         challenge = getattr(config, "lichess_challenge", None)
+        self._challenge_level: int | None = None
+        self._opponent_rating_override: int | None = None
+        ranked_auto = self.mode == "career" and self.career_mode == "ranked"
+        if ranked_auto:
+            if game_id or not isinstance(challenge, dict):
+                raise ValueError(
+                    "生涯排位赛的 Lichess 对局仅支持与 Lichess 电脑对战"
+                    "（系统会按当前等级分自动选择 AI 等级）"
+                )
+            level = lichess.ai_level_for_rating(self._store.career.rating)
+            self._challenge_level = level
+            self._opponent_rating_override = lichess.LICHESS_AI_LEVEL_ESTIMATES[level]
+            challenge = {**challenge, "level": level}
+        elif isinstance(challenge, dict):
+            level = max(1, min(8, int(challenge.get("level") or 2)))
+            self._challenge_level = level
+            self._opponent_rating_override = lichess.LICHESS_AI_LEVEL_ESTIMATES[level]
+            challenge = {**challenge, "level": level}
         if not game_id and isinstance(challenge, dict):
             try:
                 response = self._client.challenge_ai(
@@ -141,8 +161,15 @@ class LichessBoardSession:
         self._winc = 0
         self._binc = 0
         self._clock_enabled = False
+        self._clock_initial_minutes = 0.0
+        self._clock_initial_increment = 0.0
         self._clock_base: tuple[int, int, bool, float] = (0, 0, True, time.monotonic())
         self._move_started = time.monotonic()
+        self._started_mono = time.monotonic()
+        self._undos = 0
+        self._career_applied = False
+        self._last_result: dict[str, Any] | None = None
+        self._history_entry: dict[str, Any] | None = None
 
         try:
             response, events = self._open_stream(self._client, game_id)
@@ -249,6 +276,7 @@ class LichessBoardSession:
                 "black": self._player_info("black", black),
             }
             self._resolve_color()
+            self._apply_opponent_rating()
             self._speed = event.get("speed")
             self._rated = bool(event.get("rated"))
             variant = event.get("variant")
@@ -258,6 +286,8 @@ class LichessBoardSession:
             clock = event.get("clock") if isinstance(event.get("clock"), dict) else {}
             if clock:
                 self._clock_enabled = True
+                self._clock_initial_minutes = float(clock.get("initial") or 0) / 60.0
+                self._clock_initial_increment = float(clock.get("increment") or 0)
                 initial_ms = int(float(clock.get("initial") or 0) * 1000)
                 self._winc = int(float(clock.get("increment") or 0) * 1000)
                 self._binc = self._winc
@@ -301,9 +331,6 @@ class LichessBoardSession:
         }
 
     def _resolve_color(self) -> None:
-        if self._color_resolved:
-            # Still prefer an account match when available.
-            pass
         account_id = self._account_id.lower()
         account_name = self._account_name.lower()
         for color in ("white", "black"):
@@ -318,6 +345,16 @@ class LichessBoardSession:
                 self._flipped = color == "black"
                 self._color_resolved = True
                 return
+
+    def _apply_opponent_rating(self) -> None:
+        if self._opponent_rating_override is None:
+            return
+        info = self.players.get(self.engine_color)
+        if info is None:
+            return
+        info["rating"] = int(self._opponent_rating_override)
+        if self._challenge_level is not None:
+            info["kind"] = "engine"
 
     def _apply_state(self, state: dict[str, Any], now: float) -> None:
         moves = _uci_list(state.get("moves"))
@@ -367,9 +404,8 @@ class LichessBoardSession:
         self._pending_move = None
         winner = self._winner
         if self._status == "resign":
-            winner = "black" if self.player_color == "white" else "white"
-            # Resign status means whoever resigned lost; the API result event
-            # supplies the winner, so only infer when absent.
+            # The API result event normally supplies the winner; only infer
+            # the opponent when it is absent (e.g. a local resign action).
             if self._winner is None:
                 winner = "black" if self.player_color == "white" else "white"
         elif self._status in _DRAW_STATUSES:
@@ -388,6 +424,148 @@ class LichessBoardSession:
         else:
             name = self.players.get(winner, {}).get("name", winner)
             self._result_text = f"{name} wins · {reason}"
+        self._finalize_result(winner, reason)
+
+    def _compute_game_stats(self, result: str, reason: str) -> dict[str, Any]:
+        from .session import empty_career_stats
+
+        player = self.player_color
+        stats = empty_career_stats()
+        stats["wins_white"] = 0
+        stats["wins_black"] = 0
+        stats["wins_by_reason"] = {}
+        stats["losses_by_reason"] = {}
+        stats["draws_by_reason"] = {}
+        opponent_moves = 0
+        for item in self.history:
+            color = str(item.get("color") or "white")
+            if color == player:
+                stats["moves"] += 1
+                piece = str(item.get("piece") or "P").upper()
+                by_piece = stats["moves_by_piece"]
+                if piece not in by_piece:
+                    piece = "P"
+                by_piece[piece] += 1
+                if item.get("capture"):
+                    cap = str(item["capture"]).upper()
+                    if cap not in stats["captures_by_piece"]:
+                        cap = "P"
+                    stats["captures"] += 1
+                    stats["captures_by_piece"][cap] += 1
+                if item.get("en_passant"):
+                    stats["en_passant"] += 1
+                castle = item.get("castle")
+                if castle == "kingside":
+                    stats["castle_kingside"] += 1
+                elif castle == "queenside":
+                    stats["castle_queenside"] += 1
+                if item.get("promotion"):
+                    promo = str(item["promotion"]).upper()
+                    if promo not in stats["promotions_by_piece"]:
+                        promo = "Q"
+                    stats["promotions"] += 1
+                    stats["promotions_by_piece"][promo] += 1
+                if item.get("check"):
+                    stats["checks_given"] += 1
+            else:
+                opponent_moves += 1
+                if item.get("capture"):
+                    cap = str(item["capture"]).upper()
+                    if cap not in stats["lost_by_piece"]:
+                        cap = "P"
+                    stats["lost_pieces"] += 1
+                    stats["lost_by_piece"][cap] += 1
+                if item.get("check"):
+                    stats["times_checked"] += 1
+        stats["undos"] = int(self._undos)
+        stats["opponent_moves"] = opponent_moves
+        stats["game_duration_ms"] = max(
+            0, int((time.monotonic() - self._started_mono) * 1000)
+        )
+        stats["longest_move_ms"] = 0
+        stats["shortest_move_ms"] = None
+        stats["longest_move"] = None
+        stats["shortest_move"] = None
+        if result == "win" and player == "white":
+            stats["wins_white"] = 1
+        elif result == "win" and player == "black":
+            stats["wins_black"] = 1
+        if result == "win":
+            stats["wins_by_reason"][reason] = 1
+        elif result == "loss":
+            stats["losses_by_reason"][reason] = 1
+        else:
+            stats["draws_by_reason"][reason] = 1
+        return stats
+
+    def _finalize_result(self, winner: str | None, reason: str) -> None:
+        if self._career_applied:
+            return
+        self._career_applied = True
+        result = (
+            "draw"
+            if winner is None
+            else ("win" if winner == self.player_color else "loss")
+        )
+        game_stats = self._compute_game_stats(result, reason)
+        if self.mode != "career":
+            self._last_result = {
+                "mode": self.mode,
+                "result": result,
+                "rating_delta": 0,
+                "rating_before": None,
+                "rating_after": None,
+                "reason": reason,
+                "stats": game_stats,
+            }
+            return
+        opponent_color = self.engine_color
+        opponent_info = self.players.get(opponent_color, {})
+        if self._opponent_rating_override is not None:
+            opponent_rating = int(self._opponent_rating_override)
+        else:
+            try:
+                opponent_rating = int(opponent_info.get("rating") or 0) or 1500
+            except (TypeError, ValueError):
+                opponent_rating = 1500
+        opponent_id = str(opponent_info.get("id") or f"lichess:{opponent_color}")
+        opponent_name = str(opponent_info.get("name") or "Lichess 对手")
+        if self._challenge_level is not None and "lichess" not in opponent_id:
+            opponent_id = f"lichess:ai:{self._challenge_level}"
+        opponent = SimpleNamespace(id=opponent_id, name=opponent_name)
+        entry = self._store.apply_career_result(
+            result=result,
+            opponent_rating=opponent_rating,
+            opponent=opponent,
+            player_color=self.player_color,
+            moves=list(self.moves_uci),
+            reason=reason,
+            starting_fen=self.start_fen,
+            time_mode="realtime" if self._clock_enabled else "correspondence",
+            clock_minutes=(
+                self._clock_initial_minutes
+                if self._clock_enabled
+                else 0.0
+            ),
+            clock_increment=(
+                self._clock_initial_increment
+                if self._clock_enabled
+                else 0.0
+            ),
+            mode=self.career_mode,
+            player_name=self._player_name,
+            stats=game_stats,
+        )
+        self._history_entry = entry.public()
+        self._last_result = {
+            "mode": self.career_mode,
+            "result": result,
+            "rating_delta": entry.delta,
+            "rating_before": entry.rating_before,
+            "rating_after": entry.rating_after,
+            "reason": reason,
+            "stats": game_stats,
+        }
 
     def _rebuild_moves(self, moves_uci: list[str]) -> None:
         chess = require_chess()
@@ -801,13 +979,24 @@ class LichessBoardSession:
             "game_over": self._game_over,
             "outcome": self._outcome,
             "result_text": self._result_text,
-            "last_result": None,
-            "history_entry": None,
+            "last_result": self._last_result,
+            "history_entry": self._history_entry,
             "rating": self._store.career.rating if self.mode == "career" else None,
             "career": self._store.career_view(),
             "analysis_allowed": False,
             "hint_allowed": False,
-            "opponent_rating": None,
+            "opponent_rating": (
+                int(
+                    self._opponent_rating_override
+                    if self._opponent_rating_override is not None
+                    else (
+                        self.players.get(self.engine_color, {}).get("rating")
+                        or 1500
+                    )
+                )
+                if self.mode == "career"
+                else None
+            ),
             "recommended_rating": None,
             "engine_strength": None,
             "clock": clock,

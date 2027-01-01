@@ -23,6 +23,38 @@ from . import board_to_snapshot, legal_move_list, require_chess
 DEFAULT_API_BASE = "https://lichess.org"
 USER_AGENT = "MindSportsStudio-Lichess/1.0"
 
+# Estimated playing strength of the Lichess Stockfish levels (averaged from
+# several public reference tables, rounded to the nearest 10 Elo). Used to
+# choose an automatic level for career ranked games and as the opponent
+# rating when a Lichess game is recorded in career statistics.
+LICHESS_AI_LEVEL_ESTIMATES: dict[int, int] = {
+    1: 960,
+    2: 1140,
+    3: 1360,
+    4: 1590,
+    5: 1800,
+    6: 2040,
+    7: 2360,
+    8: 2780,
+}
+
+
+def ai_level_for_rating(rating: float) -> int:
+    """Pick the Lichess Stockfish level closest to the player's rating."""
+    try:
+        value = float(rating)
+    except (TypeError, ValueError):
+        value = 1500.0
+    value = max(400.0, min(3500.0, value))
+    best_level = 1
+    best_gap = float("inf")
+    for level in sorted(LICHESS_AI_LEVEL_ESTIMATES):
+        gap = abs(LICHESS_AI_LEVEL_ESTIMATES[level] - value)
+        if gap < best_gap:
+            best_gap = gap
+            best_level = level
+    return best_level
+
 
 class LichessError(RuntimeError):
     """A Lichess API / token / payload error."""

@@ -2729,6 +2729,15 @@ class ChessGame:
                 "depth": 10,
                 "time_limit": 0.35,
             },
+            "lichess": {
+                "ai_level_estimates": {
+                    str(level): estimate
+                    for level, estimate in lichess.LICHESS_AI_LEVEL_ESTIMATES.items()
+                },
+                "ranked_ai_level": lichess.ai_level_for_rating(
+                    self.store.career.rating
+                ),
+            },
         }
 
     def add_engine(self, payload: dict[str, Any]) -> dict[str, Any]:

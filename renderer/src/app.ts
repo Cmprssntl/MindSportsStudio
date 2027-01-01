@@ -107,6 +107,31 @@ const LICHESS_TIME_OPTIONS = [
   { value: "15+10", label: "15+10 · 慢棋", minutes: 15, increment: 10 },
 ];
 
+const LICHESS_LEVEL_ESTIMATES: Record<number, number> = {
+  1: 960,
+  2: 1140,
+  3: 1360,
+  4: 1590,
+  5: 1800,
+  6: 2040,
+  7: 2360,
+  8: 2780,
+};
+
+function lichessLevelForRating(rating: number): number {
+  const value = Math.max(400, Math.min(3500, Number(rating) || 1500));
+  let best = 1;
+  let bestGap = Number.POSITIVE_INFINITY;
+  for (let level = 1; level <= 8; level += 1) {
+    const gap = Math.abs((LICHESS_LEVEL_ESTIMATES[level] ?? 1500) - value);
+    if (gap < bestGap) {
+      bestGap = gap;
+      best = level;
+    }
+  }
+  return best;
+}
+
 function moveAnimationShort(ms: number): string {
   return MOVE_ANIMATION_OPTIONS.find((option) => option.value === ms)?.short ?? `${ms} 毫秒`;
 }
@@ -689,6 +714,13 @@ export class App {
         }
       }
       this.renderSetup();
+      if (
+        this.setup.external &&
+        this.lichessValid &&
+        !(this.setup.careerMode === "ranked" && this.setupMode === "career")
+      ) {
+        void this.refreshLichessGames();
+      }
     } else if (action === "start-game") {
       await this.startGame();
     } else if (action === "recommend-casual") {
@@ -1062,13 +1094,29 @@ export class App {
     await this.startExternalSession({ lichess_game_id: gameId });
   }
 
+  private rankedLichessLevel(): number {
+    return (
+      this.options?.lichess?.ranked_ai_level ??
+      lichessLevelForRating(this.options?.career.rating ?? 1500)
+    );
+  }
+
+  private lichessLevelEstimate(level: number): number {
+    return Number(
+      this.options?.lichess?.ai_level_estimates?.[String(level)] ??
+        LICHESS_LEVEL_ESTIMATES[level] ??
+        1500,
+    );
+  }
+
   private async startExternalChallenge(): Promise<void> {
     const tc =
       LICHESS_TIME_OPTIONS.find((item) => item.value === this.lichessAiTimeKey) ??
       LICHESS_TIME_OPTIONS[2];
+    const rankedAuto = this.setupMode === "career" && this.setup.careerMode === "ranked";
     await this.startExternalSession({
       lichess_challenge: {
-        level: this.lichessAiLevel,
+        level: rankedAuto ? this.rankedLichessLevel() : this.lichessAiLevel,
         minutes: tc.minutes,
         increment: tc.increment,
         color: this.lichessAiColor,
@@ -1494,6 +1542,43 @@ export class App {
   }
 
   private externalSetupHtml(): string {
+    const rankedAuto = this.setupMode === "career" && this.setup.careerMode === "ranked";
+    const colorOptions: CSelectOption[] = [
+      { value: "random", label: "随机执子", short: "随机" },
+      { value: "white", label: "执白", short: "执白" },
+      { value: "black", label: "执黑", short: "执黑" },
+    ];
+    const timeOptions: CSelectOption[] = LICHESS_TIME_OPTIONS.map((option) => ({
+      value: option.value,
+      label: option.label,
+      short: option.value,
+    }));
+    if (rankedAuto) {
+      const level = this.rankedLichessLevel();
+      const estimate = this.lichessLevelEstimate(level);
+      const rating = this.options?.career.rating ?? "—";
+      return `
+        <div class="info-box compact">
+          <b>生涯排位 · Lichess 外部对弈（Board API）</b>：系统按当前等级分 <b>${rating}</b>
+          自动匹配 Lichess Stockfish <b>等级 ${level}</b>（参考评分约 <b>${estimate}</b>）。
+          走子与认输通过 Board API 提交，对手走子会同步到本棋盘；对局结果计入排位等级分与生涯统计。
+        </div>
+        <div class="lichess-form-grid two">
+          <div class="field compact">
+            <label>执子</label>
+            ${cselectHtml("lichess-ai-color", this.lichessAiColor, colorOptions)}
+          </div>
+          <div class="field compact">
+            <label>时间控制</label>
+            ${cselectHtml("lichess-ai-time", this.lichessAiTimeKey, timeOptions)}
+          </div>
+        </div>
+        <button type="button" class="primary wide" data-app-action="setup-lichess-challenge" ${
+          !this.lichessValid || this.starting ? "disabled" : ""
+        }>开始 Lichess 排位对局（自动等级 ${level}）</button>
+        <div class="muted small">排位赛仅匹配 Lichess 电脑 AI 并按等级分自动选择等级；如需选择进行中的 Lichess 外部对局或手动指定电脑等级，请切换到“休闲赛”。</div>
+      `;
+    }
     const gamesHtml =
       this.lichessGames.length === 0
         ? `<div class="muted small">${
@@ -1526,23 +1611,17 @@ export class App {
             .join("");
     const levelOptions: CSelectOption[] = [1, 2, 3, 4, 5, 6, 7, 8].map((level) => ({
       value: String(level),
-      label: `Stockfish 等级 ${level}`,
+      label: `Stockfish 等级 ${level}（参考评分约 ${this.lichessLevelEstimate(level)}）`,
       short: `等级 ${level}`,
     }));
-    const colorOptions: CSelectOption[] = [
-      { value: "random", label: "随机执子", short: "随机" },
-      { value: "white", label: "执白", short: "执白" },
-      { value: "black", label: "执黑", short: "执黑" },
-    ];
-    const timeOptions: CSelectOption[] = LICHESS_TIME_OPTIONS.map((option) => ({
-      value: option.value,
-      label: option.label,
-      short: option.value,
-    }));
+    const statsNote =
+      this.setupMode === "career"
+        ? "休闲赛不改变等级分，但对局结果与详细统计仍会计入“最近对局”记录。"
+        : "自由模式（沙盒）外部对局用于自由对弈，不计入生涯排位数据。";
     return `
       <div class="info-box compact">
         <b>Lichess 外部对弈（Board API）</b>：在 Lichess 服务器上真实对局，走子与认输通过 Board API 提交，
-        对手走子会同步到本棋盘。外部对局不改变本地生涯等级分与统计。
+        对手走子会同步到本棋盘。${statsNote}
       </div>
       <div class="panel-head">
         <h3 class="subhead">进行中的 Lichess 对局</h3>
@@ -1578,10 +1657,16 @@ export class App {
   }
 
   private careerSetupHtml(options: ChessOptions): string {
-    if (this.setup.external) {
-      return `${this.setupSourceHtml()}${this.externalSetupHtml()}`;
-    }
     const ranked = this.setup.careerMode === "ranked";
+    const modeTabs = `
+      <div class="sub-tabs">
+        <button type="button" class="${ranked ? "active" : ""}" data-app-action="career-mode" data-career-mode="ranked">排位赛</button>
+        <button type="button" class="${!ranked ? "active" : ""}" data-app-action="career-mode" data-career-mode="casual">休闲赛</button>
+      </div>
+    `;
+    if (this.setup.external) {
+      return `${modeTabs}${this.setupSourceHtml()}${this.externalSetupHtml()}`;
+    }
     const recommended = options.defaults.recommended_elo;
     const careerEngines = ranked
       ? options.engines.filter((engine) => engine.kind === "uci")
@@ -1626,11 +1711,8 @@ export class App {
           <div class="muted small">休闲赛不改变等级分，可按 UCI_Elo 范围（1320–3190）自由选择机器棋力；内置随机/贪心/Minimax 棋力固定。</div>
         </div>`;
     return `
+      ${modeTabs}
       ${this.setupSourceHtml()}
-      <div class="sub-tabs">
-        <button type="button" class="${ranked ? "active" : ""}" data-app-action="career-mode" data-career-mode="ranked">排位赛</button>
-        <button type="button" class="${!ranked ? "active" : ""}" data-app-action="career-mode" data-career-mode="casual">休闲赛</button>
-      </div>
       ${missingStockfish}
       <div class="field">
         <label>执子</label>
@@ -1958,7 +2040,7 @@ export class App {
                   }</div>`
                 : ""
             }
-            <p class="hint">通过 Lichess Board API 在生涯/沙盒模式中附着进行中的 Lichess 对局或与电脑开始对局（走子、认输、和棋与状态流同步）；谜题作为设置前的独立页面提供每日/随机谜题。Token 无效或未验证时功能保持禁用。</p>
+            <p class="hint">通过 Lichess Board API 在排位/休闲/自由模式中附着进行中的 Lichess 对局或与电脑开始对局（走子、认输、和棋与状态流同步）；生涯排位按等级分自动匹配 Lichess AI 等级并计入等级分与统计，休闲对局计入最近对局统计；谜题作为设置前的独立页面提供每日/随机谜题。Token 无效或未验证时功能保持禁用。</p>
           </section>
         </main>
       </div>

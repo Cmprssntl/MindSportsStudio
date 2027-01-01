@@ -353,8 +353,7 @@ class LichessTests(unittest.TestCase):
         self.game.handle({"op": "lichess_status", "token": "good-token"})
         session = self.game.create_session(
             {
-                "mode": "career",
-                "career_mode": "ranked",
+                "mode": "sandbox",
                 "external": "lichess",
                 "lichess_game_id": "stream1",
             }
@@ -369,7 +368,7 @@ class LichessTests(unittest.TestCase):
         self.assertEqual(view["players"]["black"]["kind"], "engine")
         self.assertTrue(view["clock"]["enabled"])
         self.assertTrue(any(move["uci"] == "e2e4" for move in view["legal"]))
-        # An external career game must not appear as a local resumable career.
+        # External sandbox games are not persisted local career saves.
         self.assertIsNone(self.game.active_career_view())
 
         staged = session.apply(
@@ -422,6 +421,133 @@ class LichessTests(unittest.TestCase):
                 for item in FakeLichessHandler.requests
             )
         )
+
+    def test_lichess_ai_level_estimate_and_options(self) -> None:
+        from mindsports.backend.chess import lichess
+
+        self.assertEqual(lichess.ai_level_for_rating(500), 1)
+        self.assertEqual(lichess.ai_level_for_rating(960), 1)
+        self.assertEqual(lichess.ai_level_for_rating(1140), 2)
+        self.assertEqual(lichess.ai_level_for_rating(1500), 4)
+        self.assertEqual(lichess.ai_level_for_rating(1800), 5)
+        self.assertEqual(lichess.ai_level_for_rating(2000), 6)
+        self.assertEqual(lichess.ai_level_for_rating(2300), 7)
+        self.assertEqual(lichess.ai_level_for_rating(3200), 8)
+        options = self.game.options()
+        self.assertEqual(options["lichess"]["ranked_ai_level"], 4)
+        self.assertEqual(options["lichess"]["ai_level_estimates"]["8"], 2780)
+
+    def test_ranked_external_uses_rating_level_and_records_career(self) -> None:
+        self.game.handle({"op": "lichess_status", "token": "good-token"})
+        self.store.career.rating = 1500
+        self.store.career.peak_rating = 1500
+        session = self.game.create_session(
+            {
+                "mode": "career",
+                "career_mode": "ranked",
+                "external": "lichess",
+                "lichess_challenge": {
+                    "level": 1,
+                    "minutes": 5,
+                    "increment": 2,
+                    "color": "white",
+                },
+            }
+        )
+        self.addCleanup(session.close)
+        # Ranked overrides any supplied level with the rating-derived level.
+        request = next(
+            item
+            for item in FakeLichessHandler.requests
+            if item["path"] == "/api/challenge/ai"
+        )
+        form = urllib.parse.parse_qs(request["body"])
+        self.assertEqual(form["level"], ["4"])
+        view = session.snapshot()
+        self.assertEqual(view["opponent_rating"], 1590)
+        self.assertEqual(view["players"]["black"]["rating"], 1590)
+        self.assertEqual(view["players"]["black"]["kind"], "engine")
+        self.assertEqual(view["rating"], 1500)
+
+        staged = session.apply(
+            {"type": "move", "from": "e2", "to": "e4", "defer": True}
+        )
+        self.assertEqual(staged["pending_move"]["uci"], "e2e4")
+        session.apply({"type": "confirm_move"})
+        resigned = session.apply({"type": "resign"})
+        self.assertTrue(resigned["game_over"])
+        self.assertEqual(resigned["outcome"]["winner"], "black")
+        self.assertEqual(resigned["outcome"]["reason"], "resignation")
+        self.assertEqual(self.store.career.games, 1)
+        self.assertEqual(self.store.career.losses, 1)
+        self.assertLess(self.store.career.rating, 1500)
+        self.assertEqual(resigned["rating"], self.store.career.rating)
+        self.assertEqual(resigned["last_result"]["mode"], "ranked")
+        self.assertEqual(resigned["last_result"]["result"], "loss")
+        self.assertLess(resigned["last_result"]["rating_delta"], 0)
+        self.assertEqual(resigned["last_result"]["stats"]["moves"], 1)
+        self.assertEqual(resigned["history_entry"]["opponent_rating"], 1590)
+        self.assertIsNone(self.game.active_career_view())
+        history = self.game.options()["history"]
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["mode"], "ranked")
+        self.assertEqual(history[0]["opponent_name"], "Stockfish level 3")
+
+        # A duplicated stream gameEnd must not apply the career result twice.
+        FakeLichessHandler.stream_events["newgame1"] = [
+            {"type": "gameEnd", "status": "resign", "winner": "black"}
+        ]
+        session.apply({"type": "refresh"})
+        self.assertEqual(self.store.career.games, 1)
+        self.assertEqual(len(self.store.history), 1)
+
+    def test_casual_external_records_history_without_rating_change(self) -> None:
+        self.game.handle({"op": "lichess_status", "token": "good-token"})
+        self.store.career.rating = 1500
+        session = self.game.create_session(
+            {
+                "mode": "career",
+                "career_mode": "casual",
+                "external": "lichess",
+                "lichess_challenge": {
+                    "level": 2,
+                    "minutes": 5,
+                    "increment": 0,
+                    "color": "black",
+                },
+            }
+        )
+        self.addCleanup(session.close)
+        request = next(
+            item
+            for item in FakeLichessHandler.requests
+            if item["path"] == "/api/challenge/ai"
+        )
+        form = urllib.parse.parse_qs(request["body"])
+        self.assertEqual(form["level"], ["2"])
+        resigned = session.apply({"type": "resign"})
+        self.assertTrue(resigned["game_over"])
+        self.assertEqual(self.store.career.rating, 1500)
+        self.assertEqual(self.store.career.games, 0)
+        self.assertEqual(len(self.store.history), 1)
+        entry = self.store.history[0]
+        self.assertEqual(entry.mode, "casual")
+        self.assertEqual(entry.delta, 0)
+        self.assertEqual(resigned["last_result"]["mode"], "casual")
+        self.assertEqual(resigned["last_result"]["rating_delta"], 0)
+        self.assertTrue(entry.stats)
+
+    def test_ranked_external_rejects_ongoing_human_game(self) -> None:
+        self.game.handle({"op": "lichess_status", "token": "good-token"})
+        with self.assertRaises(ValueError):
+            self.game.create_session(
+                {
+                    "mode": "career",
+                    "career_mode": "ranked",
+                    "external": "lichess",
+                    "lichess_game_id": "stream1",
+                }
+            )
 
     def test_external_session_challenge_ai(self) -> None:
         self.game.handle({"op": "lichess_status", "token": "good-token"})

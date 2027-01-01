@@ -165,6 +165,10 @@ export interface ChessOptions {
     depth: number;
     time_limit: number;
   };
+  lichess?: {
+    ai_level_estimates: Record<string, number>;
+    ranked_ai_level: number;
+  };
 }
 
 export interface EngineMeasurementAnchor {

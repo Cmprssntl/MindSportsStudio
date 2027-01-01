@@ -888,6 +888,11 @@ export class ChessGameView {
         <div class="kv"><span>Lichess 对局</span><b>${escapeHtml(
           state.external_game_id ?? "—",
         )}</b></div>
+        ${
+          state.mode === "career"
+            ? `<div class="kv"><span>当前等级分</span><b>${state.rating ?? state.career.rating}</b></div>`
+            : ""
+        }
       `;
     } else if (state.mode === "career") {
       const opponentColor =
@@ -1546,7 +1551,22 @@ export class ChessGameView {
     let detail = "";
     const last = state.last_result;
     if (state.external) {
-      detail = `Lichess 外部对弈${state.external_game_id ? ` · 对局 ${state.external_game_id}` : ""} · 结果已从 Lichess 同步（不影响本地生涯数据）`;
+      const gameRef = state.external_game_id ? ` · 对局 ${state.external_game_id}` : "";
+      if (state.mode === "career" && last) {
+        const outcomeLabel =
+          last.result === "win" ? "胜" : last.result === "loss" ? "负" : "和";
+        if (state.career_mode === "ranked") {
+          const delta = last.rating_delta;
+          const sign = delta > 0 ? "+" : "";
+          detail = `Lichess 外部对弈${gameRef} · 排位赛 · 结果：${outcomeLabel} · 等级分 ${
+            last.rating_before ?? "—"
+          } → ${last.rating_after ?? state.rating ?? "—"}（${sign}${delta}）`;
+        } else {
+          detail = `Lichess 外部对弈${gameRef} · 休闲赛 · 结果：${outcomeLabel} · 不改变等级分（已计入最近对局与统计）`;
+        }
+      } else {
+        detail = `Lichess 外部对弈${gameRef} · 结果已从 Lichess 同步`;
+      }
     } else if (state.mode === "career" && last) {
       const outcomeLabel =
         last.result === "win" ? "胜" : last.result === "loss" ? "负" : "和";
@@ -1580,7 +1600,9 @@ export class ChessGameView {
       ${summary}
       <div class="muted small">${
         state.external
-          ? "可在右侧“返回对局设置”选择其他 Lichess 对局或返回本地对局。"
+          ? state.mode === "career"
+            ? "对局已计入生涯数据，可在右侧“返回对局设置”选择其他 Lichess 对局或本地对局。"
+            : "可在右侧“返回对局设置”选择其他 Lichess 对局或本地对局。"
           : state.mode === "career"
             ? "对局已记录到生涯数据，可在右侧开始下一局或查看对局分析。"
             : "可在右侧“开始下一局”重新选择参数。"

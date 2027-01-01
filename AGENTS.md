@@ -298,17 +298,24 @@ packages from `firmware/code` (`package-dir = {"" = "firmware/code"}`).
    ops `lichess_status`/`lichess_games`/`lichess_challenge_ai`/`lichess_move`/
    `lichess_resign`/`lichess_puzzle`/`lichess_puzzle_move` backed by
    `backend/chess/lichess.py` (`MINDSPORTS_LICHESS_API_URL` test override).
-   Lichess has no standalone games page: career/sandbox setup offers a
-   “Lichess 外部对弈” source that starts a session with `external:"lichess"`
-   plus `lichess_game_id` (attach an ongoing game) or `lichess_challenge`
-   (challenge Lichess AI). Such sessions are implemented by
-   `backend/chess/external.py` (`LichessBoardSession`), expose the regular
-   `snapshot()`/`apply()` protocol with `external:true`, sync moves/status/clocks
-   through the Board API NDJSON stream, support staged confirm/cancel, move,
-   resign and draw, never mutate local career stats/history, and are not
-   persisted as `active_career`. Lichess puzzles remain a standalone page on the
-   chess select screen immediately before 设置, and both external play and
-   puzzles stay disabled until the token is validated. The Tk user layer
+   Lichess has no standalone games page: career (both ranked and casual) and
+   sandbox setup offer a “本地对局 / Lichess 外部对弈” source that starts a
+   session with `external:"lichess"` plus `lichess_game_id` (attach an ongoing
+   game, allowed in casual/sandbox) or `lichess_challenge` (challenge Lichess
+   AI). Such sessions are implemented by `backend/chess/external.py`
+   (`LichessBoardSession`), expose the regular `snapshot()`/`apply()` protocol
+   with `external:true`, sync moves/status/clocks through the Board API NDJSON
+   stream, and support staged confirm/cancel, move, resign and draw. Career
+   Lichess results are recorded via `apply_career_result`: ranked only matches
+   the Lichess AI with its level chosen automatically from the player's rating
+   using averaged estimates 960/1140/1360/1590/1800/2040/2360/2780 for levels
+   1–8 (`lichess.ai_level_for_rating`, exposed in options as
+   `lichess.ranked_ai_level`), updates Elo and aggregate stats; casual records
+   history/detailed stats without changing rating; sandbox external games stay
+   out of career history. External sessions are not persisted as
+   `active_career`. Lichess puzzles remain a standalone page on the chess
+   select screen immediately before 设置, and both external play and puzzles
+   stay disabled until the token is validated. The Tk user layer
    (`frontend/window.py`) forwards Ctrl+V / Shift+Insert from the Tk clipboard
    via `Input.insertText`, plus Ctrl+C/X/A, so inputs such as the token field
    support paste.
