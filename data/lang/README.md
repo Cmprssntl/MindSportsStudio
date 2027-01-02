@@ -14,6 +14,8 @@
   `setup`、`general`、`settings`、`puzzles`、`game`、`format`、`update`、
   `dialogs`、`toast`、`audio`、`backend` 等模块；`format` 中的棋子、结果
   原因、时间类型、评注等也会用于语音播报和棋盘提示。
+- 空字符串 `""` 表示该处不需要显示文本，渲染层/后端会保持空白；校对或翻译
+  时不要把空白键回退成键名、默认文案或其他占位文本。
 - 渲染层启动时从 `GET /lang/zh-Hans.json` 读取本目录文件，并以打包时内嵌的
   `zh-Hans.json` 作为回退；用户可以直接修改本目录中的 JSON 来校对界面文案。
 - 后端（守护进程、棋类后端、Lichess 适配）通过

@@ -479,11 +479,13 @@ packages from `firmware/code` (`package-dir = {"" = "firmware/code"}`).
     user-editable translations served at `/lang/<file>`; `renderer/src/i18n.ts`
     bundles `zh-Hans.json` as fallback and merges the editable file at startup
     (`t()`/`th()`, `{name}` placeholders); `mindsports/i18n.py` serves the
-    backend `tr()` keys from the same file. Never write user data or build output
-    into the firmware payload. UI styling follows `DESIGN.md` (warm canvas,
-    tonal white surfaces, pale-sky primary pills, rounded cards, spacing tokens);
-    light is default, `[data-theme="dark"]` mirrors it, and general settings
-    persist `ui_theme` (`system`/`light`/`dark`, default `system`).
+    backend `tr()` keys from the same file. Empty-string keys mean the text is
+    intentionally omitted and must render blank (do not fall back to the key or
+    filler). Never write user data or build output into the firmware payload.
+    UI styling follows the repository-root `DESIGN.md` (warm canvas, tonal white
+    surfaces, pale-sky primary pills, rounded cards, spacing tokens); light is
+    default, `[data-theme="dark"]` mirrors it, and general settings persist
+    `ui_theme` (`system`/`light`/`dark`, default `system`).
 11. **Local audio/announcements:** `mindsports/audio.py` resolves assets through
     `paths.bundled_sounds_dir()` (`firmware/resources/audio/sfx/` Lichess `sfx`
     pack, AGPLv3+, WAVs pre-converted) and `paths.bundled_speech_dir()`

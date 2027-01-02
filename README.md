@@ -63,7 +63,7 @@ MindSportsStudio/
 ├── tests/                    # 测试
 ├── run.sh                    # 启动入口
 ├── pyproject.toml
-├── README.md / LICENSE / AGENTS.md   # 自述与许可证文件放在发行根目录
+├── README.md / LICENSE / AGENTS.md / DESIGN.md   # 自述、许可证与 UI 设计规范放在发行根目录
 ```
 
 - `data/` 默认是分发包内的便携目录；若分发目录不可写则回退到系统用户目录。
@@ -72,8 +72,11 @@ MindSportsStudio/
   `run.sh` 回退到 `python3 -m mindsports`；`PYTHONPATH` 指向 `firmware/code`。
 - 仓库只提交单份 `firmware/code` + `firmware/resources`；首次启动/打包时复制生成
   `firmware/A` 与 `firmware/B` 两个运行时固件槽（不入库）。
-- 翻译文件位于 `data/lang/<BCP47>.json`，后端通过 `GET /lang/<文件名>` 暴露；详见
+- 翻译文件位于 `data/lang/<BCP47>.json`，后端通过 `GET /lang/<文件名>` 暴露；
+  JSON 中值为空字符串 `""` 的键表示该处不需要文本，渲染时保持空白；详见
   `data/lang/README.md`。
+- UI 设计规范持久保存在仓库根目录 `DESIGN.md`，渲染层 token 与主题变量位于
+  `renderer/src/style.css`；界面主题与缩放通过 `data/settings.json` 持久化。
 
 ## 当前架构框架（已实现）
 
@@ -206,7 +209,8 @@ python3 scripts/verify_browser.py --check
   棋力；点击“开始下一局”会回到沙盒配置页并保留上次参数。沙盒对局**不保存**，退出或
   重启后不会恢复，重新进入即为新对局。
 - **用户界面流程**：启动页（标题、国际象棋/桥牌入口、通用设置、退出）→ 选择页
-  （生涯模式、自由模式、设置，以及可折叠/滚动的详细生涯数据）→ 模式配置页（选定
+  （生涯模式、自由模式、设置，以及可折叠/滚动的详细生涯数据与谜题统计；重置生涯
+  数据与谜题统计均需再次点击确认）→ 模式配置页（选定
   模式后不再显示模式切换标签）→ 棋局页。选择页不提供“切换模式”；“切换模式”与
   “返回标题界面”位于棋局页顶部。棋局页专注棋盘，右侧为可折叠侧栏（对局信息、操作
   按钮：悔棋/请和/认输、沙盒提示/暂停/开始下一局、生涯结束后开始下一局、棋谱回放、

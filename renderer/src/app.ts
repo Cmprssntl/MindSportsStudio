@@ -400,6 +400,8 @@ export class App {
   private puzzleStatsLoading = false;
   private puzzleStatsResetArmed = false;
   private puzzleStatsResetTimer: number | null = null;
+  private careerResetArmed = false;
+  private careerResetTimer: number | null = null;
   private lichessAiLevel = 2;
   private lichessAiColor = "random";
   private lichessCasualOpponent: "ai" | "human" = "ai";
@@ -955,8 +957,15 @@ export class App {
       if (this.options) this.setup.casualRating = this.options.defaults.casual_rating;
       this.renderSetup();
     } else if (action === "reset-career") {
-      if (window.confirm(t("dialogs.resetCareer"))) {
+      if (!this.careerResetArmed) {
+        this.armCareerReset();
+        if (this.screen === "select") this.renderSelect();
+        this.toast(t("dialogs.resetCareerArm"), "warning");
+      } else if (window.confirm(t("dialogs.resetCareer"))) {
         await this.resetCareer();
+      } else {
+        this.disarmCareerReset();
+        if (this.screen === "select") this.renderSelect();
       }
     } else if (action === "reset-puzzle-stats") {
       if (!this.puzzleStatsResetArmed) {
@@ -1599,7 +1608,11 @@ export class App {
       <div class="panel career-panel">
         <div class="panel-head">
           <h2>${t("select.career.title")}</h2>
-          <button type="button" class="link-btn" data-app-action="reset-career">${t("select.career.reset")}</button>
+          <button
+            type="button"
+            class="link-btn${this.careerResetArmed ? " confirm" : ""}"
+            data-app-action="reset-career"
+          >${this.careerResetArmed ? t("select.career.resetArmed") : t("select.career.reset")}</button>
         </div>
         <div class="muted small panel-note" style="margin: -4px 0 10px">
           ${t("select.career.note")}
@@ -2781,6 +2794,7 @@ export class App {
   }
 
   private async resetCareer(): Promise<void> {
+    this.disarmCareerReset();
     try {
       await chessProfile({ op: "reset_career" });
       this.casualTouched = false;
@@ -2789,6 +2803,25 @@ export class App {
     } catch (error) {
       this.toast(t("toast.resetFailed", { error: (error as Error).message }), "error");
     }
+  }
+
+  private disarmCareerReset(): void {
+    this.careerResetArmed = false;
+    if (this.careerResetTimer !== null) {
+      window.clearTimeout(this.careerResetTimer);
+      this.careerResetTimer = null;
+    }
+  }
+
+  private armCareerReset(): void {
+    this.careerResetArmed = true;
+    if (this.careerResetTimer !== null) {
+      window.clearTimeout(this.careerResetTimer);
+    }
+    this.careerResetTimer = window.setTimeout(() => {
+      this.disarmCareerReset();
+      if (this.screen === "select") this.renderSelect();
+    }, 6000);
   }
 
   private async resetPuzzleStats(): Promise<void> {
@@ -3042,56 +3075,59 @@ export class App {
             >${this.puzzleStatsResetArmed ? t("puzzles.stats.resetArmed") : t("puzzles.stats.reset")}</button>
           </div>
         </div>
-        <div class="puzzle-stats-grid">
-          <div class="puzzle-stat-card">
-            <span>${t("puzzles.stats.successfulMoves")}</span>
-            <b>${stats.successful_moves}</b>
+        <details class="career-fold puzzle-stats-fold" open>
+          <summary class="subhead">${t("puzzles.stats.details")}</summary>
+          <div class="puzzle-stats-grid">
+            <div class="puzzle-stat-card">
+              <span>${t("puzzles.stats.successfulMoves")}</span>
+              <b>${stats.successful_moves}</b>
+            </div>
+            <div class="puzzle-stat-card">
+              <span>${t("puzzles.stats.failedMoves")}</span>
+              <b>${stats.failed_moves}</b>
+            </div>
+            <div class="puzzle-stat-card wide">
+              <span>${t("puzzles.stats.completed")}</span>
+              <b>${stats.completed_count}</b>
+              <em>${t("puzzles.stats.avgRating", {
+                rating: avg(stats.completed_avg_rating),
+              })}</em>
+            </div>
+            <div class="puzzle-stat-card wide">
+              <span>${t("puzzles.stats.solvedWithoutAnswer")}</span>
+              <b>${stats.solved_without_answer_count}</b>
+              <em>${t("puzzles.stats.avgRating", {
+                rating: avg(stats.solved_without_answer_avg_rating),
+              })}</em>
+            </div>
+            <div class="puzzle-stat-card wide">
+              <span>${t("puzzles.stats.noHint")}</span>
+              <b>${stats.no_hint_count}</b>
+              <em>${t("puzzles.stats.avgRating", {
+                rating: avg(stats.no_hint_avg_rating),
+              })}</em>
+            </div>
+            <div class="puzzle-stat-card wide">
+              <span>${t("puzzles.stats.noWrong")}</span>
+              <b>${stats.no_wrong_count}</b>
+              <em>${t("puzzles.stats.avgRating", {
+                rating: avg(stats.no_wrong_avg_rating),
+              })}</em>
+            </div>
+            <div class="puzzle-stat-card wide">
+              <span>${t("puzzles.stats.perfect")}</span>
+              <b>${stats.perfect_count}</b>
+              <em>${t("puzzles.stats.avgRating", {
+                rating: avg(stats.perfect_avg_rating),
+              })}</em>
+            </div>
+            <div class="puzzle-stat-card wide">
+              <span>${t("puzzles.stats.activity")}</span>
+              <b>${stats.hints_used} / ${stats.answers_viewed} / ${stats.skipped_count}</b>
+              <em>${t("puzzles.stats.skipHint")}</em>
+            </div>
           </div>
-          <div class="puzzle-stat-card">
-            <span>${t("puzzles.stats.failedMoves")}</span>
-            <b>${stats.failed_moves}</b>
-          </div>
-          <div class="puzzle-stat-card wide">
-            <span>${t("puzzles.stats.completed")}</span>
-            <b>${stats.completed_count}</b>
-            <em>${t("puzzles.stats.avgRating", {
-              rating: avg(stats.completed_avg_rating),
-            })}</em>
-          </div>
-          <div class="puzzle-stat-card wide">
-            <span>${t("puzzles.stats.solvedWithoutAnswer")}</span>
-            <b>${stats.solved_without_answer_count}</b>
-            <em>${t("puzzles.stats.avgRating", {
-              rating: avg(stats.solved_without_answer_avg_rating),
-            })}</em>
-          </div>
-          <div class="puzzle-stat-card wide">
-            <span>${t("puzzles.stats.noHint")}</span>
-            <b>${stats.no_hint_count}</b>
-            <em>${t("puzzles.stats.avgRating", {
-              rating: avg(stats.no_hint_avg_rating),
-            })}</em>
-          </div>
-          <div class="puzzle-stat-card wide">
-            <span>${t("puzzles.stats.noWrong")}</span>
-            <b>${stats.no_wrong_count}</b>
-            <em>${t("puzzles.stats.avgRating", {
-              rating: avg(stats.no_wrong_avg_rating),
-            })}</em>
-          </div>
-          <div class="puzzle-stat-card wide">
-            <span>${t("puzzles.stats.perfect")}</span>
-            <b>${stats.perfect_count}</b>
-            <em>${t("puzzles.stats.avgRating", {
-              rating: avg(stats.perfect_avg_rating),
-            })}</em>
-          </div>
-          <div class="puzzle-stat-card wide">
-            <span>${t("puzzles.stats.activity")}</span>
-            <b>${stats.hints_used} / ${stats.answers_viewed} / ${stats.skipped_count}</b>
-            <em>${t("puzzles.stats.skipHint")}</em>
-          </div>
-        </div>
+        </details>
       </section>
     `;
   }

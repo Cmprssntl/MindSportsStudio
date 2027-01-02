@@ -200,15 +200,17 @@ class BackendTests(unittest.TestCase):
         status, saved = request_json(
             self.base + "/api/settings",
             method="POST",
-            body={"ui_scale": 130, "animation_ms": 650},
+            body={"ui_scale": 130, "animation_ms": 650, "ui_theme": "dark"},
         )
         self.assertEqual(status, 200)
         self.assertEqual(saved["ui_scale"], 130)
         self.assertEqual(saved["animation_ms"], 650)
+        self.assertEqual(saved["ui_theme"], "dark")
         status, loaded = request_json(self.base + "/api/settings")
         self.assertEqual(status, 200)
         self.assertEqual(loaded["ui_scale"], 130)
         self.assertEqual(loaded["animation_ms"], 650)
+        self.assertEqual(loaded["ui_theme"], "dark")
         settings_file = self.runtime / "data" / "settings.json"
         self.assertTrue(settings_file.is_file())
 
