@@ -5,7 +5,7 @@ import sys as _sys
 from pathlib import Path as _Path
 
 _ROOT = _Path(__file__).resolve().parents[1]
-_PROGRAM = _ROOT / "program"
+_PROGRAM = _ROOT / "firmware" / "code"
 for _path in (_ROOT, _PROGRAM):
     if str(_path) not in _sys.path:
         _sys.path.insert(0, str(_path))
@@ -52,6 +52,8 @@ class BundledHeadlessKernelTests(unittest.TestCase):
         self.env.update(
             {
                 "MINDSPORTS_RUNTIME_DIR": str(self.runtime),
+                "MINDSPORTS_STATE_DIR": str(self.runtime / "bin"),
+                "MINDSPORTS_TMP_DIR": str(self.runtime / "tmp"),
                 "MINDSPORTS_NO_POPUP": "1",
                 "MINDSPORTS_DATA_DIR": str(self.runtime / "data"),
                 "MINDSPORTS_NO_FRONTEND_WINDOW": "1",
@@ -87,7 +89,7 @@ class BundledHeadlessKernelTests(unittest.TestCase):
                 "--runtime-dir",
                 str(self.runtime),
                 "--renderer-dir",
-                str(ROOT / "resources" / "renderer"),
+                str(ROOT / "firmware" / "resources" / "renderer"),
             ],
             cwd=ROOT,
             env=self.env,

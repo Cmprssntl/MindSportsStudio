@@ -5,7 +5,7 @@ import sys as _sys
 from pathlib import Path as _Path
 
 _ROOT = _Path(__file__).resolve().parents[1]
-_PROGRAM = _ROOT / "program"
+_PROGRAM = _ROOT / "firmware" / "code"
 for _path in (_ROOT, _PROGRAM):
     if str(_path) not in _sys.path:
         _sys.path.insert(0, str(_path))
@@ -15,11 +15,14 @@ if str(_PROGRAM) not in _pythonpath.split(_os.pathsep):
         _os.pathsep + _pythonpath if _pythonpath else ""
     )
 
+import os
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 from mindsports import browser
-from scripts.install_browser import download_url, platform_info
+from scripts.verify_browser import check as verify_browser_check
 
 
 class BrowserArgsTests(unittest.TestCase):
@@ -40,18 +43,50 @@ class BrowserArgsTests(unittest.TestCase):
 
     def test_headless_shell_detection(self) -> None:
         self.assertTrue(browser.is_headless_shell("/opt/chrome-headless-shell"))
+        self.assertTrue(browser.is_headless_shell("/opt/chromium-headless-shell"))
         self.assertTrue(browser.is_headless_shell(r"C:\x\chrome-headless-shell.exe"))
         self.assertFalse(browser.is_headless_shell("/usr/bin/chromium"))
 
-    def test_download_url_matches_platform(self) -> None:
-        info = platform_info()
-        if info is None:
-            self.skipTest("unsupported platform")
-        key, folder = info
-        self.assertTrue(folder.startswith("chrome-headless-shell-"))
-        url = download_url(browser.CHROME_HEADLESS_SHELL_VERSION, key)
-        self.assertIn(f"/{browser.CHROME_HEADLESS_SHELL_VERSION}/{key}/", url)
-        self.assertTrue(url.endswith(f"chrome-headless-shell-{key}.zip"))
+    def test_bundled_browser_uses_distro_build_and_licenses(self) -> None:
+        if browser.bundled_platform_key() is None:
+            self.skipTest("no bundled Chromium build for this platform")
+        binary = browser.bundled_browser_path(_ROOT)
+        if binary is None:
+            self.skipTest("bundled Chromium runtime not provisioned")
+        self.assertEqual(binary.name, "chromium-headless-shell")
+        bundle = _ROOT / "lib" / "chrome-headless-shell"
+        self.assertTrue((bundle / "VERSION").is_file())
+        self.assertIn(
+            browser.CHROME_HEADLESS_SHELL_VERSION,
+            (bundle / "VERSION").read_text(encoding="utf-8"),
+        )
+        self.assertTrue((bundle / "README.md").is_file())
+        self.assertTrue(
+            (bundle / "licenses" / "chromium-headless-shell.copyright").is_file()
+        )
+        self.assertTrue((bundle / "licenses" / "chromium-common.copyright").is_file())
+
+    def test_chromium_environment_prepends_bundled_library_dir(self) -> None:
+        if sys.platform == "win32":
+            self.skipTest("LD_LIBRARY_PATH is Unix-only")
+        binary = Path("/opt/mss/lib/chrome-headless-shell/linux64/chromium-headless-shell")
+        env = browser.chromium_environment(
+            binary, {"LD_LIBRARY_PATH": "/custom/libs", "PATH": "/usr/bin"}
+        )
+        parts = env["LD_LIBRARY_PATH"].split(os.pathsep)
+        self.assertEqual(parts[0], str(binary.parent))
+        self.assertIn("/custom/libs", parts)
+        self.assertEqual(env["MINDSPORTS_CHROMIUM_ACTIVE"], "1")
+        self.assertEqual(env["PATH"], "/usr/bin")
+
+    def test_verify_browser_reports_bundled_kernel(self) -> None:
+        if browser.bundled_platform_key() is None:
+            self.skipTest("no bundled Chromium build for this platform")
+        if browser.bundled_browser_path(_ROOT) is None:
+            self.skipTest("bundled Chromium runtime not provisioned")
+        self.assertEqual(verify_browser_check(_ROOT), 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(verify_browser_check(Path(tmp)), 1)
 
 
 if __name__ == "__main__":

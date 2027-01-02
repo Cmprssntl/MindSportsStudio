@@ -5,7 +5,7 @@ import sys as _sys
 from pathlib import Path as _Path
 
 _ROOT = _Path(__file__).resolve().parents[1]
-_PROGRAM = _ROOT / "program"
+_PROGRAM = _ROOT / "firmware" / "code"
 for _path in (_ROOT, _PROGRAM):
     if str(_path) not in _sys.path:
         _sys.path.insert(0, str(_path))
@@ -64,7 +64,7 @@ class BackendTests(unittest.TestCase):
                 "--runtime-dir",
                 str(self.runtime),
                 "--renderer-dir",
-                str(ROOT / "resources" / "renderer"),
+                str(ROOT / "firmware" / "resources" / "renderer"),
             ],
             cwd=ROOT,
             env=env,
@@ -142,7 +142,7 @@ class BackendTests(unittest.TestCase):
                     "mode": "sandbox",
                     "sandbox": {
                         "white": {"id": "human", "name": "Player"},
-                        "black": {"id": "builtin:random"},
+                        "black": {"id": "builtin:minimax"},
                     },
                 },
             )
@@ -186,6 +186,10 @@ class BackendTests(unittest.TestCase):
             payload = json.loads(response.read().decode("utf-8"))
         self.assertEqual(payload["locale"], "zh-Hans")
         self.assertIn("catalog", payload)
+        with urllib.request.urlopen(self.base + "/lang/en.json", timeout=2) as response:
+            english = json.loads(response.read().decode("utf-8"))
+        self.assertEqual(english["locale"], "en")
+        self.assertEqual(english["general"]["language"], "Language")
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             urllib.request.urlopen(self.base + "/lang/../../README.md", timeout=2)
         self.assertEqual(ctx.exception.code, 403)
@@ -200,15 +204,24 @@ class BackendTests(unittest.TestCase):
         status, saved = request_json(
             self.base + "/api/settings",
             method="POST",
-            body={"ui_scale": 130, "animation_ms": 650},
+            body={
+                "ui_scale": 130,
+                "animation_ms": 650,
+                "ui_theme": "dark",
+                "ui_language": "en",
+            },
         )
         self.assertEqual(status, 200)
         self.assertEqual(saved["ui_scale"], 130)
         self.assertEqual(saved["animation_ms"], 650)
+        self.assertEqual(saved["ui_theme"], "dark")
+        self.assertEqual(saved["ui_language"], "en")
         status, loaded = request_json(self.base + "/api/settings")
         self.assertEqual(status, 200)
         self.assertEqual(loaded["ui_scale"], 130)
         self.assertEqual(loaded["animation_ms"], 650)
+        self.assertEqual(loaded["ui_theme"], "dark")
+        self.assertEqual(loaded["ui_language"], "en")
         settings_file = self.runtime / "data" / "settings.json"
         self.assertTrue(settings_file.is_file())
 
@@ -221,6 +234,33 @@ class BackendTests(unittest.TestCase):
         request_file = self.runtime / "exit.request"
         self.assertTrue(request_file.is_file())
         request_file.unlink()
+
+    def test_audio_status_and_settings_gate(self) -> None:
+        status, info = request_json(self.base + "/api/audio/status")
+        self.assertEqual(status, 200)
+        self.assertIn("move", info["sounds"])
+        self.assertIn("speech_engine", info)
+        request_json(
+            self.base + "/api/settings",
+            method="POST",
+            body={"board_sound_enabled": False, "move_announce_enabled": False},
+        )
+        status, sound = request_json(
+            self.base + "/api/audio/play",
+            method="POST",
+            body={"type": "sound", "name": "move"},
+        )
+        self.assertEqual(status, 200)
+        self.assertFalse(sound["queued"])
+        self.assertEqual(sound["reason"], "disabled")
+        status, speech = request_json(
+            self.base + "/api/audio/play",
+            method="POST",
+            body={"type": "announce", "text": "白方走 e四"},
+        )
+        self.assertEqual(status, 200)
+        self.assertFalse(speech["queued"])
+        self.assertEqual(speech["reason"], "disabled")
 
     def test_sigterm_cleans_runtime_file(self) -> None:
         self.proc.send_signal(signal.SIGTERM)

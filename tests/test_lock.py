@@ -5,7 +5,7 @@ import sys as _sys
 from pathlib import Path as _Path
 
 _ROOT = _Path(__file__).resolve().parents[1]
-_PROGRAM = _ROOT / "program"
+_PROGRAM = _ROOT / "firmware" / "code"
 for _path in (_ROOT, _PROGRAM):
     if str(_path) not in _sys.path:
         _sys.path.insert(0, str(_path))

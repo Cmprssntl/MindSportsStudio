@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mindsports-studio"
-version = "0.1.0"
+version = "1.0.0"
 description = "A desktop platform integrating many mind sports"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -18,10 +18,10 @@ dev = ["ruff>=0.6", "chess>=2.0"]
 mindsports = "mindsports.cli:main"
 
 [tool.setuptools]
-package-dir = {"" = "program"}
+package-dir = {"" = "firmware/code"}
 
 [tool.setuptools.packages.find]
-where = ["program"]
+where = ["firmware/code"]
 include = ["mindsports*"]
 
 [tool.ruff]

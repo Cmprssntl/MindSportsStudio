@@ -5,7 +5,7 @@ import sys as _sys
 from pathlib import Path as _Path
 
 _ROOT = _Path(__file__).resolve().parents[1]
-_PROGRAM = _ROOT / "program"
+_PROGRAM = _ROOT / "firmware" / "code"
 for _path in (_ROOT, _PROGRAM):
     if str(_path) not in _sys.path:
         _sys.path.insert(0, str(_path))
@@ -57,10 +57,7 @@ class ChessPluginTests(unittest.TestCase):
     def test_engine_profiles_and_defaults(self) -> None:
         options = self.game.options()
         ids = [item["id"] for item in options["engines"]]
-        self.assertEqual(
-            ids[:4],
-            ["stockfish19", "builtin:random", "builtin:greedy", "builtin:minimax"],
-        )
+        self.assertEqual(ids[:2], ["stockfish19", "builtin:minimax"])
         self.assertEqual(options["career"]["rating"], 1500)
         self.assertEqual(options["defaults"]["recommended_elo"], 1500)
         self.assertEqual(options["stockfish"]["version"], "19")
@@ -80,9 +77,9 @@ class ChessPluginTests(unittest.TestCase):
         )["engine"]
         self.assertEqual(updated["rating"], 2100)
         measured = self.game.handle(
-            {"op": "measure_engine", "id": "builtin:random"}
+            {"op": "measure_engine", "id": "builtin:minimax"}
         )["measurement"]
-        self.assertEqual(measured["rating"], 400)
+        self.assertEqual(measured["rating"], 1200)
         removed = self.game.handle(
             {"op": "remove_engine", "id": added["id"]}
         )
@@ -110,8 +107,8 @@ class ChessPluginTests(unittest.TestCase):
         # Anchor selection uses Stockfish in its UCI_Elo range and built-ins
         # for lower ratings.
         self.assertEqual(engine_mod._calibration_anchor(2000), (2000, "stockfish"))
-        self.assertEqual(engine_mod._calibration_anchor(900), (800, "greedy"))
-        self.assertEqual(engine_mod._calibration_anchor(300), (400, "random"))
+        self.assertEqual(engine_mod._calibration_anchor(900), (1200, "minimax"))
+        self.assertEqual(engine_mod._calibration_anchor(300), (1200, "minimax"))
 
         added = self.game.handle(
             {
@@ -167,7 +164,7 @@ class ChessPluginTests(unittest.TestCase):
             {
                 "mode": "career",
                 "career_mode": "ranked",
-                "opponent_id": "builtin:random",
+                "opponent_id": "builtin:minimax",
                 "player_color": "white",
                 "time_mode": "correspondence",
                 "player_name": "Tester",
@@ -189,7 +186,7 @@ class ChessPluginTests(unittest.TestCase):
         history = self.store.history_view()
         self.assertEqual(len(history), 1)
         self.assertEqual(history[0]["mode"], "ranked")
-        self.assertEqual(history[0]["opponent_id"], "builtin:random")
+        self.assertEqual(history[0]["opponent_id"], "builtin:minimax")
         self.assertEqual(history[0]["rating_before"], 1500)
         self.assertEqual(history[0]["rating_after"], snap["career"]["rating"])
 
@@ -198,7 +195,7 @@ class ChessPluginTests(unittest.TestCase):
             {
                 "mode": "career",
                 "career_mode": "casual",
-                "opponent_id": "builtin:random",
+                "opponent_id": "builtin:minimax",
                 "player_color": "black",
                 "casual_rating": 2200,
                 "time_mode": "correspondence",
@@ -440,8 +437,8 @@ class ChessPluginTests(unittest.TestCase):
             {
                 "mode": "sandbox",
                 "sandbox": {
-                    "white": {"id": "builtin:random"},
-                    "black": {"id": "builtin:greedy"},
+                    "white": {"id": "builtin:minimax"},
+                    "black": {"id": "builtin:minimax"},
                 },
                 "time_mode": "correspondence",
             }
@@ -461,7 +458,7 @@ class ChessPluginTests(unittest.TestCase):
             {
                 "mode": "career",
                 "career_mode": "ranked",
-                "opponent_id": "builtin:random",
+                "opponent_id": "builtin:minimax",
                 "player_color": "white",
                 "time_mode": "correspondence",
             }
@@ -511,7 +508,7 @@ class ChessPluginTests(unittest.TestCase):
             {
                 "mode": "career",
                 "career_mode": "ranked",
-                "opponent_id": "builtin:random",
+                "opponent_id": "builtin:minimax",
                 "player_color": "white",
                 "time_mode": "correspondence",
             }
@@ -592,7 +589,7 @@ class ChessPluginTests(unittest.TestCase):
             {
                 "mode": "career",
                 "career_mode": "ranked",
-                "opponent_id": "builtin:random",
+                "opponent_id": "builtin:minimax",
                 "player_color": "white",
                 "time_mode": "correspondence",
             }
@@ -630,12 +627,107 @@ class ChessPluginTests(unittest.TestCase):
         finally:
             restored_game.close_all()
 
+    def test_staged_move_confirm_cancel_and_not_a_takeback(self) -> None:
+        session = self.game.create_session(
+            {
+                "mode": "sandbox",
+                "sandbox": {"white": {"id": "human"}, "black": {"id": "human"}},
+                "time_mode": "correspondence",
+            }
+        )
+        staged = session.apply({"type": "move", "move": "e2e4", "defer": True})
+        self.assertIn("e2e4", staged["pending_move"]["uci"])
+        self.assertEqual(staged["pending_move"]["san"], "e4")
+        self.assertEqual(staged["pending_move"]["color"], "white")
+        self.assertEqual(staged["turn"], "white")
+        self.assertEqual(staged["moves"], [])
+        self.assertEqual(staged["legal"], [])
+        self.assertIn("4P3", staged["fen"])
+        # A second move cannot be made while confirmation is pending.
+        with self.assertRaises(ValueError):
+            session.apply({"type": "move", "move": "d2d4", "defer": True})
+        cancelled = session.apply({"type": "cancel_move"})
+        self.assertIsNone(cancelled["pending_move"])
+        self.assertEqual(cancelled["moves"], [])
+        self.assertEqual(cancelled["turn"], "white")
+        self.assertIn("PPPPPPPP", cancelled["fen"])
+        self.assertEqual(cancelled["career"]["stats"]["undos"], 0)
+
+        staged = session.apply({"type": "move", "move": "e2e4", "defer": True})
+        self.assertIsNotNone(staged["pending_move"])
+        # Legacy undo while pending also cancels without counting a takeback.
+        undone = session.apply({"type": "undo"})
+        self.assertIsNone(undone["pending_move"])
+        self.assertEqual(undone["moves"], [])
+        self.assertEqual(undone["career"]["stats"]["undos"], 0)
+
+        session.apply({"type": "move", "move": "e2e4", "defer": True})
+        confirmed = session.apply({"type": "confirm_move"})
+        self.assertIsNone(confirmed["pending_move"])
+        self.assertEqual(confirmed["moves"][0]["san"], "e4")
+        self.assertEqual(confirmed["turn"], "black")
+        self.assertIn("e7e5", [move["uci"] for move in confirmed["legal"]])
+
+    def test_staged_move_keeps_clock_running_until_confirm(self) -> None:
+        session = self.game.create_session(
+            {
+                "mode": "sandbox",
+                "sandbox": {"white": {"id": "human"}, "black": {"id": "human"}},
+                "time_mode": "realtime",
+                "clock_minutes": 5,
+                "clock_increment": 2,
+            }
+        )
+        before = session.snapshot()["clock"]
+        self.assertTrue(before["running"])
+        self.assertEqual(before["turn"], "white")
+        staged = session.apply({"type": "move", "move": "e2e4", "defer": True})
+        self.assertIsNotNone(staged["pending_move"])
+        # Clock still belongs to and runs for White until the move is confirmed.
+        self.assertEqual(staged["clock"]["turn"], "white")
+        self.assertTrue(staged["clock"]["running"])
+        cancelled = session.apply({"type": "cancel_move"})
+        self.assertEqual(cancelled["clock"]["turn"], "white")
+        self.assertTrue(cancelled["clock"]["running"])
+        session.apply({"type": "move", "move": "e2e4", "defer": True})
+        confirmed = session.apply({"type": "confirm_move"})
+        self.assertEqual(confirmed["clock"]["turn"], "black")
+        self.assertTrue(confirmed["clock"]["running"])
+        # White received the increment; Black's clock is now the running one.
+        self.assertGreaterEqual(confirmed["clock"]["white_ms"], 5 * 60_000)
+        self.assertEqual(confirmed["moves"][0]["san"], "e4")
+
+    def test_confirm_required_in_correspondence_and_engine_reply_waits(self) -> None:
+        session = self.game.create_session(
+            {
+                "mode": "career",
+                "career_mode": "ranked",
+                "opponent_id": "builtin:minimax",
+                "player_color": "white",
+                "time_mode": "correspondence",
+            }
+        )
+        staged = session.apply({"type": "move", "move": "e2e4", "defer": True})
+        self.assertIsNotNone(staged["pending_move"])
+        time.sleep(0.15)
+        self.assertEqual(len(session.snapshot()["moves"]), 0)
+        self.assertFalse(session.snapshot()["engine_thinking"])
+        confirmed = session.apply({"type": "confirm_move"})
+        self.assertEqual(confirmed["moves"][0]["san"], "e4")
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            snap = session.snapshot()
+            if len(snap["moves"]) >= 2 and not snap["engine_thinking"]:
+                break
+            time.sleep(0.03)
+        self.assertGreaterEqual(len(session.snapshot()["moves"]), 2)
+
     def test_reset_career(self) -> None:
         session = self.game.create_session(
             {
                 "mode": "career",
                 "career_mode": "ranked",
-                "opponent_id": "builtin:random",
+                "opponent_id": "builtin:minimax",
                 "player_color": "white",
             }
         )
