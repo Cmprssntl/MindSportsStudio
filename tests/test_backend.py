@@ -186,6 +186,10 @@ class BackendTests(unittest.TestCase):
             payload = json.loads(response.read().decode("utf-8"))
         self.assertEqual(payload["locale"], "zh-Hans")
         self.assertIn("catalog", payload)
+        with urllib.request.urlopen(self.base + "/lang/en.json", timeout=2) as response:
+            english = json.loads(response.read().decode("utf-8"))
+        self.assertEqual(english["locale"], "en")
+        self.assertEqual(english["general"]["language"], "Language")
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             urllib.request.urlopen(self.base + "/lang/../../README.md", timeout=2)
         self.assertEqual(ctx.exception.code, 403)
@@ -200,17 +204,24 @@ class BackendTests(unittest.TestCase):
         status, saved = request_json(
             self.base + "/api/settings",
             method="POST",
-            body={"ui_scale": 130, "animation_ms": 650, "ui_theme": "dark"},
+            body={
+                "ui_scale": 130,
+                "animation_ms": 650,
+                "ui_theme": "dark",
+                "ui_language": "en",
+            },
         )
         self.assertEqual(status, 200)
         self.assertEqual(saved["ui_scale"], 130)
         self.assertEqual(saved["animation_ms"], 650)
         self.assertEqual(saved["ui_theme"], "dark")
+        self.assertEqual(saved["ui_language"], "en")
         status, loaded = request_json(self.base + "/api/settings")
         self.assertEqual(status, 200)
         self.assertEqual(loaded["ui_scale"], 130)
         self.assertEqual(loaded["animation_ms"], 650)
         self.assertEqual(loaded["ui_theme"], "dark")
+        self.assertEqual(loaded["ui_language"], "en")
         settings_file = self.runtime / "data" / "settings.json"
         self.assertTrue(settings_file.is_file())
 

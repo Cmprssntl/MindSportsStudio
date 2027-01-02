@@ -1,12 +1,27 @@
 # data/lang/ — 可编辑翻译文件
 
 分发时用户可以直接查看和修改本目录下的 JSON 翻译文件，无需改动程序代码。
-当前先提供完整校对的简体中文（`zh-Hans.json`）作为基准语言，后续其他语言
-按相同键集合翻译即可。
+简体中文（`zh-Hans.json`）是基准语言；目前已提供 16 种常见语言的翻译：
+
+| 文件 | 语言 | 文件 | 语言 |
+| --- | --- | --- | --- |
+| `zh-Hans.json` | 简体中文（基准） | `zh-Hant.json` | 繁體中文 |
+| `en.json` | English | `ja.json` | 日本語 |
+| `ko.json` | 한국어 | `fr.json` | Français |
+| `de.json` | Deutsch | `es.json` | Español |
+| `pt.json` | Português | `ru.json` | Русский |
+| `it.json` | Italiano | `ar.json` | العربية |
+| `hi.json` | हिन्दी | `th.json` | ไทย |
+| `vi.json` | Tiếng Việt | `id.json` | Bahasa Indonesia |
+| `tr.json` | Türkçe | | |
 
 约定：
 
 - 文件名使用 BCP 47 语言标签，例如 `zh-Hans.json`、`en.json`、`ja.json`。
+- 通用设置提供语言选择（`settings.json` 的 `ui_language`，默认 `zh-Hans`），
+  切换后立即重新加载对应文件并刷新界面；语言列表维护在
+  `renderer/src/i18n.ts` 的 `AVAILABLE_LANGUAGES` 中，新增语言时同时添加文件与
+  列表项。
 - JSON 使用 UTF-8；按模块分组，各语言文件的键集合应保持一致。
 - 占位符使用 `{name}` 形式，例如 `{version}`、`{error}`、`{rating}`；
   翻译时必须保留占位符名称，不要写成中文括号或改变大小写。

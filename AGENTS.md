@@ -479,7 +479,12 @@ packages from `firmware/code` (`package-dir = {"" = "firmware/code"}`).
     user-editable translations served at `/lang/<file>`; `renderer/src/i18n.ts`
     bundles `zh-Hans.json` as fallback and merges the editable file at startup
     (`t()`/`th()`, `{name}` placeholders); `mindsports/i18n.py` serves the
-    backend `tr()` keys from the same file. Empty-string keys mean the text is
+    backend `tr()` keys from the same file. Sixteen translated catalogues ship
+    alongside zh-Hans (`zh-Hant`, `en`, `ja`, `ko`, `fr`, `de`, `es`, `pt`,
+    `ru`, `it`, `ar`, `hi`, `th`, `vi`, `id`, `tr`); general settings offers a
+    language selector persisted as `ui_language` (default `zh-Hans`), which
+    reloads `/lang/<locale>.json` for the renderer and switches the backend's
+    `tr()` catalogue via settings.json. Empty-string keys mean the text is
     intentionally omitted and must render blank (do not fall back to the key or
     filler). Never write user data or build output into the firmware payload.
     UI styling follows the repository-root `DESIGN.md` (warm canvas, tonal white

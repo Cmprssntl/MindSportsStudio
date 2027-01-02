@@ -36,7 +36,13 @@ import {
   timeCategoryLabel,
   type SideColor,
 } from "./format";
-import { t } from "./i18n";
+import {
+  AVAILABLE_LANGUAGES,
+  currentLocale,
+  saveLocalePreference,
+  setLocale,
+  t,
+} from "./i18n";
 import type {
   ActiveCareer,
   CareerRecord,
@@ -371,6 +377,7 @@ export class App {
   private casualTouched = false;
   private uiScale = DEFAULT_UI_SCALE;
   private uiTheme: UiTheme = DEFAULT_UI_THEME;
+  private uiLanguage = "zh-Hans";
   private moveAnimationMs = DEFAULT_MOVE_ANIMATION_MS;
   private autoCheckUpdate = false;
   private updateBusy = false;
@@ -427,6 +434,7 @@ export class App {
   }
 
   async mount(): Promise<void> {
+    this.uiLanguage = currentLocale();
     this.uiScale = loadUiScale();
     applyUiScale(this.uiScale);
     this.uiTheme = loadUiTheme();
@@ -538,6 +546,13 @@ export class App {
         getSettings().catch(() => ({} as Record<string, unknown>)),
       ]);
       this.catalog = catalog.games;
+      const savedLanguage =
+        typeof settings.ui_language === "string" ? settings.ui_language : "";
+      if (AVAILABLE_LANGUAGES.some((item) => item.value === savedLanguage)) {
+        await setLocale(savedLanguage);
+        this.uiLanguage = currentLocale();
+        saveLocalePreference(this.uiLanguage);
+      }
       const savedTheme = settings.ui_theme;
       if (savedTheme === "light" || savedTheme === "dark" || savedTheme === "system") {
         this.uiTheme = savedTheme;
@@ -595,6 +610,15 @@ export class App {
     this.uiTheme = theme === "light" || theme === "dark" ? theme : "system";
     applyUiTheme(this.uiTheme);
     void saveSettings({ ui_theme: this.uiTheme }).catch(() => undefined);
+  }
+
+  private async setUiLanguage(locale: string): Promise<void> {
+    await setLocale(locale);
+    this.uiLanguage = currentLocale();
+    saveLocalePreference(this.uiLanguage);
+    await saveSettings({ ui_language: this.uiLanguage }).catch(() => undefined);
+    if (this.screen === "general-settings") this.renderGeneralSettings();
+    else if (this.screen === "title") this.renderTitle();
   }
 
   private async refreshUpdateStatus(): Promise<void> {
@@ -751,6 +775,8 @@ export class App {
       this.setUiScale(Number(value) || DEFAULT_UI_SCALE);
     } else if (id === "general-ui-theme") {
       this.setUiTheme(value === "light" || value === "dark" ? value : "system");
+    } else if (id === "general-ui-language") {
+      void this.setUiLanguage(value);
     } else if (id === "settings-move-animation") {
       this.setMoveAnimationMs(Number(value));
     } else if (id === "setup-source") {
@@ -2438,6 +2464,18 @@ export class App {
                 { value: "dark", label: t("general.themes.dark") },
               ])}
               <div class="muted small">${t("general.themeHint")}</div>
+            </div>
+            <div class="field">
+              <label>${t("general.language")}</label>
+              ${cselectHtml(
+                "general-ui-language",
+                this.uiLanguage,
+                AVAILABLE_LANGUAGES.map((language) => ({
+                  value: language.value,
+                  label: language.label,
+                })),
+              )}
+              <div class="muted small">${t("general.languageHint")}</div>
             </div>
           </section>
           <section class="panel">
