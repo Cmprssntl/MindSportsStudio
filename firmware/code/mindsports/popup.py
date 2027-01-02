@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import sys
 
+from .proc import silent_subprocess_kwargs
+
 
 def _has_display() -> bool:
     if sys.platform.startswith("linux"):
@@ -28,6 +30,7 @@ def show_error(title: str, message: str) -> None:
                 ["zenity", "--error", "--title", title, "--text", message, "--no-wrap"],
                 check=False,
                 timeout=30,
+                **silent_subprocess_kwargs(),
             )
             return
         if shutil.which("kdialog"):
@@ -35,6 +38,7 @@ def show_error(title: str, message: str) -> None:
                 ["kdialog", "--title", title, "--error", message],
                 check=False,
                 timeout=30,
+                **silent_subprocess_kwargs(),
             )
             return
         if shutil.which("notify-send"):
@@ -42,6 +46,7 @@ def show_error(title: str, message: str) -> None:
                 ["notify-send", "--urgency", "critical", title, message],
                 check=False,
                 timeout=10,
+                **silent_subprocess_kwargs(),
             )
             return
     except (OSError, subprocess.SubprocessError):
@@ -71,6 +76,7 @@ def ask_yes_no(title: str, message: str, *, default: bool = True) -> bool:
                 ],
                 check=False,
                 timeout=60,
+                **silent_subprocess_kwargs(),
             )
             return result.returncode == 0
         if shutil.which("kdialog"):
@@ -78,6 +84,7 @@ def ask_yes_no(title: str, message: str, *, default: bool = True) -> bool:
                 ["kdialog", "--title", title, "--yesno", message],
                 check=False,
                 timeout=60,
+                **silent_subprocess_kwargs(),
             )
             return result.returncode == 0
     except (OSError, subprocess.SubprocessError):

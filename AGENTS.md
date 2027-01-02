@@ -26,11 +26,11 @@ relative `renderer/dist`, `lib`, `engines` or home-directory paths.
 ```
 bin/        守护进程可执行文件（入口）与状态文件：
               daemon.lock、当前固件 hash、modified 标记、pending、分区信息、版本信息
-lib/        Python 运行时/依赖（含 python-chess）、Chromium headless shell、
-            eSpeak NG 语音引擎、Lichess 开源音效包、Stockfish 等外部包
+lib/        仅大型、基本不变的外部程序：Python 运行时/依赖（含 python-chess）、
+            Chromium headless shell、Stockfish、licenses/ 许可证与来源说明
 firmware/   仓库内单份固件载荷：
               code/       boot.py 与第一方 Python 代码
-              resources/  图片、HTML、渲染构建产物等静态资源
+              resources/  图片、HTML、渲染构建产物、audio/{espeak-ng,sfx} 静态资源
 firmware/A, firmware/B   运行时/打包生成的两个固件槽（不入库；不存放 README/许可证）
 README、LICENSE 等自述/许可证文件放在发行根目录（仓库 root）
 data/       用户可修改数据（自定义引擎、存档、统计、settings 等）与语言文件 data/lang/
@@ -413,8 +413,9 @@ packages from `firmware/code` (`package-dir = {"" = "firmware/code"}`).
    Engine results/moves are validated against `board.legal_moves`. Engine
    calibration (`measure_engine` -> `engines.calibrate_engine_rating`) plays
    short alternating-colour games against known-strength anchors (Stockfish
-   restricted through UCI_Elo 1320–3190, or built-in Random/Greedy/Minimax
-   below that), adjudicates long games with a full-strength Stockfish eval,
+   restricted through UCI_Elo 1320–3190, or built-in Minimax below that; the
+   old Random/Greedy built-ins were removed and stale profiles are migrated),
+   adjudicates long games with a full-strength Stockfish eval,
    and fits the candidate Elo by maximum likelihood from the match scores.
 7. **Runtime/data/state dirs** are resolved only through
    `firmware/code/mindsports/paths.py`: root `bin/` holds `daemon.lock`,
@@ -475,17 +476,27 @@ packages from `firmware/code` (`package-dir = {"" = "firmware/code"}`).
     Chromium bundle lives in `lib/chrome-headless-shell/` and is verified with
     `scripts/verify_browser.py`; README/LICENSE self-description/license files live
     at distribution root (not inside firmware slots). `data/lang/<BCP47>.json` are
-    user-editable translations served at `/lang/<file>`; never write user data or
-    build output into firmware payload.
+    user-editable translations served at `/lang/<file>`; `renderer/src/i18n.ts`
+    bundles `zh-Hans.json` as fallback and merges the editable file at startup
+    (`t()`/`th()`, `{name}` placeholders); `mindsports/i18n.py` serves the
+    backend `tr()` keys from the same file. Never write user data or build output
+    into the firmware payload. UI styling follows `DESIGN.md` (warm canvas,
+    tonal white surfaces, pale-sky primary pills, rounded cards, spacing tokens);
+    light is default, `[data-theme="dark"]` mirrors it, and general settings
+    persist `ui_theme` (`system`/`light`/`dark`, default `system`).
 11. **Local audio/announcements:** `mindsports/audio.py` resolves assets through
-    `paths.bundled_sounds_dir()` (`lib/sounds/sfx/` Lichess `sfx` pack, AGPLv3+,
-    WAVs pre-converted) and `paths.bundled_speech_dir()` (`lib/espeak-ng/` eSpeak
-    NG binary + `libespeak-ng` + `espeak-ng-data`, GPLv3+; cmn Mandarin voice).
+    `paths.bundled_sounds_dir()` (`firmware/resources/audio/sfx/` Lichess `sfx`
+    pack, AGPLv3+, WAVs pre-converted) and `paths.bundled_speech_dir()`
+    (`firmware/resources/audio/espeak-ng/` eSpeak NG binary + `libespeak-ng` +
+    `espeak-ng-data`, GPLv3+; cmn Mandarin voice); license/source copies live in
+    `lib/licenses/{espeak-ng,lichess-sfx}/` with `lib/licenses/README.md`.
     A single daemon worker thread synthesizes announcements to
     `tmp/runtime/audio/` (deleted after playback) and plays through the first
     working system player from `pw-play`/`paplay`/`aplay`/`ffplay`. Headless
     Chromium no longer gets `--mute-audio`, but gameplay audio relies on the
     backend endpoint so it works even when browser audio/speech is unavailable.
+    All engine/helper subprocesses go through `mindsports/proc.py`'s
+    `silent_subprocess_kwargs()` so Windows shows no console windows.
 
 ## Testing gotchas
 
@@ -511,7 +522,8 @@ packages from `firmware/code` (`package-dir = {"" = "firmware/code"}`).
   provisioned/gitignored. Keep browser provenance, license files and
   `CHROME_HEADLESS_SHELL_VERSION` in sync when updating the vendored build.
 - `tests/test_audio.py` covers bundled sound/announcement jobs with a fake audio
-  player (including eSpeak NG synthesis and temp cleanup); `tests/test_backend.py`
+  player (including eSpeak NG synthesis from `firmware/resources/audio/` and temp
+  cleanup); `tests/test_backend.py`
   covers the audio status endpoint and settings gating.
 - `tests/test_ota.py` covers version ordering/selection, package install/rollback,
   restore ordering, hash exclusions, safe ZIP extraction, and the service installer

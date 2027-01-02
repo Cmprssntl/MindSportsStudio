@@ -3,10 +3,11 @@
 Distribution layout (``MINDSPORTS_ROOT`` / repository root):
 
     bin/        daemon launcher + persistent state files (lock, hashes, pending)
-    lib/        bundled external packages (Python runtime, Chromium, engines)
+    lib/        large, rarely-changing external packages (Python runtime,
+                Chromium, engines) plus license notices for shipped assets
     firmware/   single firmware payload in the repo:
                   code/       boot.py + first-party Python code
-                  resources/  built renderer bundle, images, chess icons
+                  resources/  built renderer bundle, images, audio assets/icons
                 at runtime firmware/A and firmware/B are the two slots
     data/       user data and editable language files (data/lang/)
     tmp/        runtime logs/JSON/profile (tmp/runtime) and OTA txns (tmp/ota)
@@ -98,13 +99,13 @@ def bundled_stockfish_dir() -> Path:
 
 
 def bundled_sounds_dir() -> Path:
-    """Open-source board sound effects (Lichess ``sfx`` pack)."""
-    return lib_dir() / "sounds" / "sfx"
+    """Open-source board sound effects shipped with the firmware payload."""
+    return resources_dir() / "audio" / "sfx"
 
 
 def bundled_speech_dir() -> Path:
-    """Bundled eSpeak NG binary, shared library and voice data."""
-    return lib_dir() / "espeak-ng"
+    """Bundled eSpeak NG binary, shared library and voice data in firmware."""
+    return resources_dir() / "audio" / "espeak-ng"
 
 
 def bin_dir() -> Path:

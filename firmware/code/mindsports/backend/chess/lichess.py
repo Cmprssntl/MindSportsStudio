@@ -18,6 +18,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+from ...i18n import tr
 from . import board_to_snapshot, legal_move_list, require_chess
 
 DEFAULT_API_BASE = "https://lichess.org"
@@ -162,25 +163,25 @@ class LichessClient:
                 message = raw.strip()
             if exc.code in {401, 403}:
                 raise LichessError(
-                    "Lichess API Token 无效、已过期或权限不足", status=exc.code
+                    tr("lichessTokenInvalid"), status=exc.code
                 ) from exc
             raise LichessError(
-                message or f"Lichess API 请求失败（HTTP {exc.code}）",
+                message or tr("lichessRequestFailed", status=exc.code),
                 status=exc.code,
             ) from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise LichessError(f"无法连接 Lichess API：{exc}") from exc
+            raise LichessError(tr("lichessConnectFailed", error=exc)) from exc
         if not raw.strip():
             return {}
         try:
             return json.loads(raw)
         except ValueError as exc:
-            raise LichessError("Lichess API 返回了无效的 JSON") from exc
+            raise LichessError(tr("lichessInvalidJson")) from exc
 
     def account(self) -> dict[str, Any]:
         payload = self._request("GET", "/api/account")
         if not isinstance(payload, dict) or not payload.get("id"):
-            raise LichessError("Lichess API Token 无效：无法读取账号信息")
+            raise LichessError(tr("lichessAccountInvalid"))
         return payload
 
     def playing(self) -> dict[str, Any]:
@@ -291,14 +292,14 @@ class LichessClient:
                 message = raw.strip()
             if exc.code in {401, 403}:
                 raise LichessError(
-                    "Lichess API Token 无效、已过期或权限不足", status=exc.code
+                    tr("lichessTokenInvalid"), status=exc.code
                 ) from exc
             raise LichessError(
-                message or f"Lichess API 请求失败（HTTP {exc.code}）",
+                message or tr("lichessRequestFailed", status=exc.code),
                 status=exc.code,
             ) from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise LichessError(f"无法连接 Lichess API：{exc}") from exc
+            raise LichessError(tr("lichessConnectFailed", error=exc)) from exc
 
     def first_game_event(self, game_id: str) -> dict[str, Any]:
         """Open the Board API stream and read the initial gameFull/gameState event."""
@@ -320,7 +321,7 @@ class LichessClient:
                 response.close()
             except OSError:
                 pass
-        raise LichessError("Lichess 对局流没有返回初始状态")
+        raise LichessError(tr("lichessStreamNoState"))
 
     def stream_game(self, game_id: str):
         """Yield NDJSON events from the Lichess Board API game stream."""
@@ -439,7 +440,7 @@ def normalize_game(raw: dict[str, Any]) -> dict[str, Any]:
     opponent_raw = raw.get("opponent") if isinstance(raw.get("opponent"), dict) else {}
     opponent = {
         "id": opponent_raw.get("id"),
-        "name": opponent_raw.get("name") or opponent_raw.get("id") or "对手",
+        "name": opponent_raw.get("name") or opponent_raw.get("id") or tr("opponent"),
         "rating": opponent_raw.get("rating"),
         "title": opponent_raw.get("title"),
     }
@@ -508,13 +509,13 @@ def parse_puzzle(raw: Any) -> dict[str, Any]:
     """
     chess = require_chess()
     if not isinstance(raw, dict):
-        raise LichessError("Lichess 谜题数据无效")
+        raise LichessError(tr("puzzleInvalid"))
     puzzle = raw.get("puzzle") if isinstance(raw.get("puzzle"), dict) else {}
     game_data = raw.get("game") if isinstance(raw.get("game"), dict) else {}
     puzzle_id = str(puzzle.get("id") or raw.get("id") or "").strip()
     solution = [str(item).strip().lower() for item in (puzzle.get("solution") or []) if item]
     if not puzzle_id or not solution:
-        raise LichessError("Lichess 谜题数据缺少 id 或解法")
+        raise LichessError(tr("puzzleMissingSolution"))
     initial_ply = int(puzzle.get("initialPly") or 0)
 
     board = None
@@ -529,7 +530,7 @@ def parse_puzzle(raw: Any) -> dict[str, Any]:
     if board is None:
         board = _puzzle_board_from_pgn(game_data, initial_ply)
         if not _puzzle_solution_starts_legal(board, solution):
-            raise LichessError("Lichess 谜题数据无效：解法与初始局面不一致")
+            raise LichessError(tr("puzzleSolutionMismatch"))
     return {
         "id": puzzle_id,
         "board": board,

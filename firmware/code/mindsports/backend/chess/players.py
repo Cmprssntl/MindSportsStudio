@@ -1,4 +1,4 @@
-"""Dependency-free built-in engines (random, greedy, minimax)."""
+"""Dependency-free built-in chess engine (minimax)."""
 
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ KING_TABLE = [
 
 @dataclass(frozen=True)
 class BuiltinSpec:
-    kind: str  # random | greedy | minimax
+    kind: str = "minimax"
     depth: int = 2
     seed: int | None = None
 
@@ -98,11 +98,7 @@ def evaluate(board: object) -> int:
 class BuiltinEngine:
     def __init__(self, spec: BuiltinSpec) -> None:
         self.spec = spec
-        self.name = {
-            "random": "Random",
-            "greedy": "Greedy",
-            "minimax": f"Minimax (depth {spec.depth})",
-        }.get(spec.kind, spec.kind)
+        self.name = f"Minimax (depth {spec.depth})"
         self._rng = random.Random(spec.seed)
 
     def choose_move(
@@ -116,17 +112,6 @@ class BuiltinEngine:
         moves = list(board.legal_moves)
         if not moves:
             return None
-        if self.spec.kind == "random":
-            return self._rng.choice(moves)
-        if self.spec.kind == "greedy":
-            sign = 1 if board.turn == chess.WHITE else -1
-            scored = []
-            for move in moves:
-                board.push(move)
-                scored.append((evaluate(board) * sign, move))
-                board.pop()
-            best = max(value for value, _ in scored)
-            return self._rng.choice([move for value, move in scored if value == best])
         search_depth = max(1, min(4, int(depth if depth is not None else self.spec.depth)))
         sign = 1 if board.turn == chess.WHITE else -1
         ordered = sorted(

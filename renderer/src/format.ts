@@ -1,54 +1,73 @@
-export const REASON_LABELS: Record<string, string> = {
-  checkmate: "将死",
-  resignation: "认输",
-  "time forfeit": "超时",
-  stalemate: "逼和",
-  "insufficient material": "子力不足",
-  "50-move rule": "50 回合规则",
-  "75-move rule": "75 回合规则",
-  "threefold repetition": "三次重复局面",
-  "fivefold repetition": "五次重复局面",
-  agreement: "协议和棋（请和）",
+import { hasTranslation, t } from "./i18n";
+
+const REASON_KEYS: Record<string, string> = {
+  checkmate: "checkmate",
+  resignation: "resignation",
+  "time forfeit": "timeForfeit",
+  stalemate: "stalemate",
+  "insufficient material": "insufficientMaterial",
+  "50-move rule": "fiftyMoveRule",
+  "75-move rule": "seventyFiveMoveRule",
+  "threefold repetition": "threefoldRepetition",
+  "fivefold repetition": "fivefoldRepetition",
+  agreement: "agreement",
 };
 
-export const TIME_CATEGORY_LABELS: Record<string, string> = {
-  bullet: "超快棋",
-  blitz: "快棋",
-  rapid: "中速棋",
-  classical: "慢棋",
-  unlimited: "不限时",
-  custom: "自定义",
+const TIME_CATEGORY_KEYS: Record<string, string> = {
+  bullet: "bullet",
+  blitz: "blitz",
+  rapid: "rapid",
+  classical: "classical",
+  unlimited: "unlimited",
+  custom: "custom",
 };
 
-export const ANNOTATION_LABELS: Record<string, string> = {
-  brilliant: "妙着",
-  good: "好着",
-  normal: "一般",
-  inaccuracy: "可疑",
-  mistake: "错着",
-  blunder: "败着",
+const ANNOTATION_KEYS: Record<string, string> = {
+  brilliant: "brilliant",
+  good: "good",
+  normal: "normal",
+  inaccuracy: "inaccuracy",
+  mistake: "mistake",
+  blunder: "blunder",
 };
 
-export const PIECE_NAMES: Record<string, string> = {
-  P: "兵",
-  N: "马",
-  B: "象",
-  R: "车",
-  Q: "后",
-  K: "王",
+const PIECE_KEYS: Record<string, string> = {
+  P: "pawn",
+  N: "knight",
+  B: "bishop",
+  R: "rook",
+  Q: "queen",
+  K: "king",
 };
 
 export type SideColor = "white" | "black";
 
-const SPOKEN_RANKS = ["零", "一", "二", "三", "四", "五", "六", "七", "八"];
+export function pieceName(piece: string): string {
+  const key = PIECE_KEYS[piece.toUpperCase()];
+  return key ? t(`format.pieces.${key}`) : piece;
+}
+
+export function annotationLabel(category: string): string {
+  const key = ANNOTATION_KEYS[category];
+  return key ? t(`format.annotations.${key}`) : category;
+}
+
+export function timeCategoryLabel(category: string): string {
+  const key = TIME_CATEGORY_KEYS[category];
+  return key ? t(`format.timeCategories.${key}`) : category;
+}
 
 export function spokenSquare(square: string): string {
   const file = (square[0] ?? "").toLowerCase();
   const rank = Number(square[1]);
-  const rankText = Number.isInteger(rank)
-    ? SPOKEN_RANKS[rank] ?? String(rank)
-    : square.slice(1);
-  return `${file} ${rankText}`;
+  const rankKey = `format.spoken.ranks.${rank}`;
+  const rankText =
+    Number.isInteger(rank) && hasTranslation(rankKey)
+      ? t(rankKey)
+      : Number.isInteger(rank)
+        ? String(rank)
+        : square.slice(1);
+  return t("format.spoken.square", { file, rank: rankText });
 }
 
 export interface SpokenMoveInput {
@@ -64,25 +83,34 @@ export interface SpokenMoveInput {
 
 export function spokenMoveAnnouncement(move: SpokenMoveInput): string {
   const side = sideLabel(move.color);
-  const check = move.check ? "，将军" : "";
-  if (move.castle === "kingside") return `${side}王翼易位${check}`;
-  if (move.castle === "queenside") return `${side}后翼易位${check}`;
-  const piece = PIECE_NAMES[(move.piece ?? "p").toUpperCase()] ?? "兵";
+  const check = move.check ? t("format.spoken.checkSuffix") : "";
+  if (move.castle === "kingside") {
+    return t("format.spoken.castleKingside", { side, check });
+  }
+  if (move.castle === "queenside") {
+    return t("format.spoken.castleQueenside", { side, check });
+  }
+  const piece = move.piece ? pieceName(move.piece) : t("format.pieces.pawn");
   const from = spokenSquare(move.from);
   const to = spokenSquare(move.to);
   if (move.promotion) {
-    const promoted =
-      PIECE_NAMES[move.promotion.toUpperCase()] ?? move.promotion.toUpperCase();
-    return `${side}兵从${from}走到${to}，升变为${promoted}${check}`;
+    const promoted = pieceName(move.promotion);
+    return t("format.spoken.promotion", { side, from, to, promoted, check });
   }
-  let text = `${side}${piece}从${from}走到${to}`;
+  let text = t("format.spoken.move", { side, piece, from, to });
   if (move.capture) {
-    if (typeof move.capture === "string" && /^[pnbrqkPNBRQK]$/.test(move.capture)) {
-      const capturedColor = move.capture === move.capture.toUpperCase() ? "白方" : "黑方";
-      const capturedPiece = PIECE_NAMES[move.capture.toUpperCase()] ?? "棋子";
-      text += `，吃掉${capturedColor}${capturedPiece}`;
+    if (
+      typeof move.capture === "string" &&
+      /^[pnbrqkPNBRQK]$/.test(move.capture)
+    ) {
+      const capturedColor =
+        move.capture === move.capture.toUpperCase()
+          ? sideLabel("white")
+          : sideLabel("black");
+      const capturedPiece = pieceName(move.capture);
+      text += t("format.spoken.capturePiece", { capturedColor, capturedPiece });
     } else {
-      text += "，吃子";
+      text += t("format.spoken.captureGeneric");
     }
   }
   return `${text}${check}`;
@@ -98,7 +126,9 @@ export function escapeHtml(value: unknown): string {
 }
 
 export function sideLabel(color: SideColor): string {
-  return color === "white" ? "白方" : "黑方";
+  return color === "white"
+    ? t("format.sides.white")
+    : t("format.sides.black");
 }
 
 export function otherColor(color: SideColor): SideColor {
@@ -106,7 +136,8 @@ export function otherColor(color: SideColor): SideColor {
 }
 
 export function reasonLabel(reason: string): string {
-  return REASON_LABELS[reason] ?? reason;
+  const key = REASON_KEYS[reason];
+  return key ? t(`format.reasons.${key}`) : reason;
 }
 
 export function formatClock(ms: number): string {
@@ -125,11 +156,18 @@ export function formatSeconds(ms: number | null | undefined): string {
   if (ms === null || ms === undefined) return "—";
   const safe = Math.max(0, Number(ms));
   const seconds = safe / 1000;
-  if (seconds < 10) return `${seconds.toFixed(2)} 秒`;
-  if (seconds < 60) return `${seconds.toFixed(1)} 秒`;
+  if (seconds < 10) {
+    return t("format.secondsPrecise", { seconds: seconds.toFixed(2) });
+  }
+  if (seconds < 60) {
+    return t("format.secondsShort", { seconds: seconds.toFixed(1) });
+  }
   const minutes = Math.floor(seconds / 60);
   const rest = Math.round(seconds % 60);
-  return `${minutes} 分 ${String(rest).padStart(2, "0")} 秒`;
+  return t("format.minutesSeconds", {
+    minutes,
+    seconds: String(rest).padStart(2, "0"),
+  });
 }
 
 export function formatCp(cp: number | null | undefined): string {
@@ -141,5 +179,5 @@ export function formatCp(cp: number | null | undefined): string {
 
 export function formatAverageCp(cp: number | null | undefined): string {
   if (cp === null || cp === undefined) return "—";
-  return `${Number(cp).toFixed(1)} 厘兵`;
+  return t("format.centipawns", { value: Number(cp).toFixed(1) });
 }

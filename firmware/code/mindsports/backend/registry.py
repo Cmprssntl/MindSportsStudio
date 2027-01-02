@@ -7,6 +7,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..i18n import tr
 from .games import DemoGame, Game, GameSession, PlannedGame
 
 
@@ -130,11 +131,11 @@ def default_service() -> GameService:
         service.games["chess"] = chess
     else:
         service.planned.append(
-            PlannedGame("chess", "国际象棋", "需要安装 python-chess: pip install chess")
+            PlannedGame("chess", tr("chessTitle"), tr("chessNote"))
         )
     service.planned.extend(
         [
-            PlannedGame("bridge", "桥牌", "待从 Bridge 项目迁入"),
+            PlannedGame("bridge", tr("bridgeTitle"), tr("bridgeNote")),
         ]
     )
     return service

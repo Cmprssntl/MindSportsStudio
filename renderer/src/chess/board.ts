@@ -1,3 +1,4 @@
+import { pieceName } from "../format";
 import type { LegalMove, SnapshotPiece } from "../types";
 
 const FILES = ["a", "b", "c", "d", "e", "f", "g", "h"];
@@ -409,29 +410,17 @@ export function renderPromotion(
   );
   const minRow = Math.min(...rows);
   const maxRow = Math.max(...rows);
-  const ordered: Array<[string, string]> =
-    direction === 1
-      ? [
-          ["q", "后"],
-          ["r", "车"],
-          ["b", "象"],
-          ["n", "马"],
-        ]
-      : [
-          ["n", "马"],
-          ["b", "象"],
-          ["r", "车"],
-          ["q", "后"],
-        ];
+  const ordered: string[] =
+    direction === 1 ? ["q", "r", "b", "n"] : ["n", "b", "r", "q"];
   container.innerHTML = `
     <div class="promotion-column" style="left:${col * 12.5}%;top:${minRow * 12.5}%;width:12.5%;height:${(maxRow - minRow + 1) * 12.5}%">
       ${ordered
-        .map(
-          ([type, label]) =>
-            `<button type="button" class="promotion-choice" data-promotion="${type}" title="${label}">
+        .map((type) => {
+          const label = pieceName(type);
+          return `<button type="button" class="promotion-choice" data-promotion="${type}" title="${label}">
               <img src="${pieceImageSrc(color, type)}" alt="${label}" draggable="false" />
-            </button>`,
-        )
+            </button>`;
+        })
         .join("")}
     </div>
   `;

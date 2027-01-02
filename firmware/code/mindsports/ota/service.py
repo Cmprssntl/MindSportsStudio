@@ -13,6 +13,7 @@ from typing import Any
 
 from .. import paths
 from ..lock import AlreadyRunning, SingletonLock
+from ..proc import silent_subprocess_kwargs
 from .package import (
     OtaError,
     _normalize_digest,
@@ -189,6 +190,7 @@ def _run_installer_process(txn_dir: Path, timeout: float = 300.0) -> tuple[int, 
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 timeout=timeout,
+                **silent_subprocess_kwargs(),
             )
     except subprocess.TimeoutExpired:
         return 1, "installer timed out"

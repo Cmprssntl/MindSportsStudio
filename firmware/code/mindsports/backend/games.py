@@ -9,6 +9,8 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import Any
 
+from ..i18n import tr
+
 
 class GameSession(ABC):
     session_id: str = ""
@@ -60,7 +62,7 @@ class DemoSession(GameSession):
 
 class DemoGame(Game):
     id = "demo"
-    title = "框架演示"
+    title = tr("demoTitle")
 
     def create_session(self, config: dict[str, Any] | None = None) -> GameSession:
         return DemoSession()

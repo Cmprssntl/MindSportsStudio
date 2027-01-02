@@ -24,6 +24,7 @@ from . import (
 )
 from . import lichess
 from ..settings import load_settings
+from ...i18n import tr
 
 START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 
@@ -85,7 +86,7 @@ class LichessBoardSession:
 
         token = str(load_settings().get("lichess_api_token") or "").strip()
         if not token:
-            raise ValueError("请先在设置中配置并验证 Lichess API Token")
+            raise ValueError(tr("tokenRequired"))
         self._client = lichess.LichessClient(token)
         try:
             self._account = self._client.account()
@@ -103,20 +104,14 @@ class LichessBoardSession:
         ranked_auto = self.mode == "career" and self.career_mode == "ranked"
         if ranked_auto:
             if game_id or not isinstance(challenge, dict):
-                raise ValueError(
-                    "生涯排位赛的 Lichess 对局仅支持与 Lichess 电脑对战"
-                    "（系统会按当前等级分自动选择 AI 等级）"
-                )
+                raise ValueError(tr("rankedExternalAiOnly"))
             level = lichess.ai_level_for_rating(self._store.career.rating)
             self._challenge_level = level
             self._opponent_rating_override = lichess.LICHESS_AI_LEVEL_ESTIMATES[level]
             challenge = {**challenge, "level": level}
         elif self.mode == "sandbox":
             if isinstance(challenge, dict):
-                raise ValueError(
-                    "沙盒模式下使用 Lichess 对局时，另一方只能是人类玩家，"
-                    "不能与 Lichess 电脑对战"
-                )
+                raise ValueError(tr("sandboxExternalHumanOnly"))
         elif isinstance(challenge, dict):
             # Career casual may pick any Lichess AI level (1-8).
             level = max(1, min(8, int(challenge.get("level") or 2)))
@@ -163,9 +158,9 @@ class LichessBoardSession:
             if not color_hint and response.get("color") in {"white", "black"}:
                 color_hint = str(response["color"])
             if not game_id:
-                raise ValueError("Lichess 未返回新对局 ID")
+                raise ValueError(tr("lichessNoNewGameId"))
         if not game_id:
-            raise ValueError("缺少 Lichess 对局 ID")
+            raise ValueError(tr("lichessMissingGameId"))
         self.game_id = game_id
         self.url = f"https://lichess.org/{game_id}"
 
@@ -210,7 +205,7 @@ class LichessBoardSession:
         except lichess.LichessError as exc:
             raise ValueError(str(exc)) from exc
         if not isinstance(first, dict):
-            raise ValueError("Lichess 对局流没有返回初始状态")
+            raise ValueError(tr("lichessStreamNoState"))
         self._stream_response = response
         self._apply_event(first)
         self._stream_thread = threading.Thread(
@@ -230,7 +225,7 @@ class LichessBoardSession:
                 events = client.iter_game_events(response)
                 first = next(events, None)
                 if not isinstance(first, dict):
-                    raise lichess.LichessError("Lichess 对局流没有返回初始状态")
+                    raise lichess.LichessError(tr("lichessStreamNoState"))
                 # Push the first event back by wrapping the remaining iterator.
                 def chained(first_event=first, rest=events):
                     yield first_event
@@ -242,7 +237,7 @@ class LichessBoardSession:
                 if exc.status in {401, 403}:
                     raise
                 time.sleep(0.25 * (attempt + 1))
-        raise last_error or lichess.LichessError("无法连接 Lichess 对局流")
+        raise last_error or lichess.LichessError(tr("lichessStreamConnectFailed"))
 
     def _stream_loop(self, events: Any) -> None:
         while not self._closed_event.is_set() and not self._game_over:
@@ -267,7 +262,7 @@ class LichessBoardSession:
                 if self._closed_event.is_set():
                     break
                 with self._lock:
-                    self._error = f"Lichess 对局流连接中断：{exc}"
+                    self._error = tr("lichessStreamDisconnected", error=exc)
                 if self._closed_event.wait(1.5):
                     break
                 try:
@@ -562,7 +557,7 @@ class LichessBoardSession:
             except (TypeError, ValueError):
                 opponent_rating = 1500
         opponent_id = str(opponent_info.get("id") or f"lichess:{opponent_color}")
-        opponent_name = str(opponent_info.get("name") or "Lichess 对手")
+        opponent_name = str(opponent_info.get("name") or tr("lichessOpponent"))
         if self._challenge_level is not None and "lichess" not in opponent_id:
             opponent_id = f"lichess:ai:{self._challenge_level}"
         opponent = SimpleNamespace(id=opponent_id, name=opponent_name)

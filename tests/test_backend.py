@@ -142,7 +142,7 @@ class BackendTests(unittest.TestCase):
                     "mode": "sandbox",
                     "sandbox": {
                         "white": {"id": "human", "name": "Player"},
-                        "black": {"id": "builtin:random"},
+                        "black": {"id": "builtin:minimax"},
                     },
                 },
             )

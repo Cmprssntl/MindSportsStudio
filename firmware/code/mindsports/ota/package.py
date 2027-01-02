@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import paths
+from ..proc import silent_subprocess_kwargs
 from .state import (
     active_slot,
     clear_pending,
@@ -399,6 +400,7 @@ def run_script(
             capture_output=True,
             text=True,
             timeout=max(0.1, float(timeout)),
+            **silent_subprocess_kwargs(),
         )
     except subprocess.TimeoutExpired as exc:
         append_log(f"timeout {label} {script.name} after {timeout}s", txn_dir)

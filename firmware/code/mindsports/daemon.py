@@ -18,12 +18,14 @@ from typing import Any
 
 from . import paths
 from .control import DaemonControlServer
+from .i18n import tr
 from .lock import AlreadyRunning, SingletonLock
 from .ota import package as ota_package
 from .ota import service as ota_service
 from .ota import state as ota_state
 from .ota.package import OtaError, RestoreError
 from .popup import ask_yes_no, show_error
+from .proc import silent_subprocess_kwargs
 
 
 def _log(runtime_dir: Path, message: str) -> None:
@@ -68,6 +70,7 @@ def _kill_pids(pids: list[int], sig: int) -> None:
                     ["taskkill", "/T", "/F", "/PID", str(pid)],
                     check=False,
                     timeout=5,
+                    **silent_subprocess_kwargs(),
                 )
             else:
                 os.kill(pid, sig)
@@ -173,6 +176,7 @@ def _launch_boot(
             cwd=str(paths.app_root()),
             start_new_session=(os.name != "nt"),
             env=env,
+            **silent_subprocess_kwargs(),
         )
     except OSError as exc:
         log_handle.close()
@@ -358,10 +362,8 @@ def _partition_choice() -> str:
     if override in {"accept", "repair", "yes", "no"}:
         return "accept" if override in {"accept", "yes"} else "repair"
     trusted = ask_yes_no(
-        "MindSportsStudio 分区警告",
-        "固件分区内容与记录的 hash 不一致，可能已被修改或包含恶意代码。\n\n"
-        "选择“是”：信任当前内容并继续启动（记录新 hash，并标记为已修改）。\n"
-        "选择“否”：尝试下载并安装当前版本固件进行修复。",
+        tr("partitionWarningTitle"),
+        tr("partitionWarningBody"),
         default=True,
     )
     return "accept" if trusted else "repair"
@@ -379,8 +381,8 @@ def _prompt_repair(reason: str) -> bool:
     if env_repair in {"0", "no", "false"}:
         return False
     return ask_yes_no(
-        "MindSportsStudio 固件损坏",
-        f"{reason}\n\n是否立即下载并安装当前版本固件以修复？",
+        tr("firmwareCorruptTitle"),
+        tr("firmwareCorruptPrompt", reason=reason),
         default=False,
     )
 
@@ -461,7 +463,7 @@ def run_daemon(args: argparse.Namespace) -> int:
         ota_state.ensure_initialized()
     except Exception as exc:  # noqa: BLE001
         _log(runtime_dir, f"state initialization failed: {exc}")
-        show_error("MindSportsStudio 启动失败", str(exc))
+        show_error(tr("launchFailedTitle"), str(exc))
         return 1
     if not ota_state.read_pending():
         _clear_data_freeze(runtime_dir)
@@ -530,14 +532,14 @@ def run_daemon(args: argparse.Namespace) -> int:
                     try:
                         ota_package.rollback_pending(pending, "test")
                     except RestoreError as restore_exc:
-                        failure_message = f"还原脚本失败：{restore_exc}"
+                        failure_message = tr("restoreFailed", error=restore_exc)
                         _log(runtime_dir, failure_message)
-                        show_error("MindSportsStudio 更新失败", failure_message)
+                        show_error(tr("updateFailedTitle"), failure_message)
                         exit_code = 1
                         break
                     show_error(
-                        "MindSportsStudio 更新失败",
-                        f"新分区校验或测试失败，已回滚到旧版本：\n{exc}",
+                        tr("updateFailedTitle"),
+                        tr("pendingRollback", error=exc),
                     )
                     continue
                 ota_package.apply_pending(pending)
@@ -549,14 +551,14 @@ def run_daemon(args: argparse.Namespace) -> int:
                     try:
                         ota_package.rollback_pending(pending, "boot")
                     except RestoreError as restore_exc:
-                        failure_message = f"还原脚本失败：{restore_exc}"
+                        failure_message = tr("restoreFailed", error=restore_exc)
                         _log(runtime_dir, failure_message)
-                        show_error("MindSportsStudio 更新失败", failure_message)
+                        show_error(tr("updateFailedTitle"), failure_message)
                         exit_code = 1
                         break
                     show_error(
-                        "MindSportsStudio 更新失败",
-                        f"新版本启动失败，已回滚到旧版本：\n{exc}",
+                        tr("updateFailedTitle"),
+                        tr("bootRollback", error=exc),
                     )
                     continue
                 ota_package.finalize_pending(pending)
@@ -587,26 +589,26 @@ def run_daemon(args: argparse.Namespace) -> int:
             active_dir = ota_state.slot_dir(active)
             boot_script = active_dir / "code" / "boot.py"
             if not boot_script.is_file():
-                reason = f"当前固件分区 {active} 中找不到 boot.py"
+                reason = tr("bootMissing", slot=active)
                 if _prompt_repair(reason):
                     result = ota_service.emergency_repair()
                     if result.get("ok"):
                         _log(runtime_dir, "emergency repair installed; retrying startup")
                         continue
-                    failure_message = f"紧急修复失败：{result.get('error')}"
-                    show_error("MindSportsStudio 修复失败", failure_message)
+                    failure_message = tr("emergencyRepairFailed", error=result.get("error"))
+                    show_error(tr("repairFailedTitle"), failure_message)
                     exit_code = 1
                     break
                 failure_message = reason
-                show_error("MindSportsStudio 启动失败", failure_message)
+                show_error(tr("launchFailedTitle"), failure_message)
                 exit_code = 1
                 break
 
             try:
                 actual_hash = ota_state.compute_tree_hash(active_dir)
             except OSError as exc:
-                failure_message = f"无法校验固件分区：{exc}"
-                show_error("MindSportsStudio 启动失败", failure_message)
+                failure_message = tr("verifyFailed", error=exc)
+                show_error(tr("launchFailedTitle"), failure_message)
                 exit_code = 1
                 break
             recorded = ota_state.read_firmware_hash()
@@ -623,25 +625,25 @@ def run_daemon(args: argparse.Namespace) -> int:
                     if result.get("ok"):
                         _log(runtime_dir, "repair installed for modified partition; retrying")
                         continue
-                    failure_message = f"修复失败：{result.get('error')}"
-                    show_error("MindSportsStudio 修复失败", failure_message)
+                    failure_message = tr("repairFailed", error=result.get("error"))
+                    show_error(tr("repairFailedTitle"), failure_message)
                     exit_code = 1
                     break
             try:
                 launch = _launch_boot(active, args, runtime_dir)
             except BootFailure as exc:
                 _log(runtime_dir, f"boot failed in slot {active}: {exc}")
-                if _prompt_repair(f"固件启动失败：{exc}"):
+                if _prompt_repair(tr("firmwareBootFailed", error=exc)):
                     result = ota_service.emergency_repair()
                     if result.get("ok"):
                         _log(runtime_dir, "emergency repair installed; retrying startup")
                         continue
-                    failure_message = f"紧急修复失败：{result.get('error')}"
-                    show_error("MindSportsStudio 修复失败", failure_message)
+                    failure_message = tr("emergencyRepairFailed", error=result.get("error"))
+                    show_error(tr("repairFailedTitle"), failure_message)
                     exit_code = 1
                     break
                 failure_message = exc.message
-                show_error("MindSportsStudio 启动失败", failure_message)
+                show_error(tr("launchFailedTitle"), failure_message)
                 exit_code = 1
                 break
             _write_boot_info(runtime_dir, launch, active)
@@ -671,7 +673,7 @@ def run_daemon(args: argparse.Namespace) -> int:
 
         if failure_message:
             _log(runtime_dir, f"failure: {failure_message}")
-            show_error("MindSportsStudio 运行失败", failure_message)
+            show_error(tr("runtimeFailedTitle"), failure_message)
             exit_code = 1
     finally:
         try:

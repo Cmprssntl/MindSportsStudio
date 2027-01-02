@@ -23,19 +23,20 @@ import {
   type BoardView,
 } from "./chess/board";
 import {
-  ANNOTATION_LABELS,
+  annotationLabel,
   escapeHtml,
   formatAverageCp,
   formatCp,
   formatSeconds,
   otherColor,
-  PIECE_NAMES,
+  pieceName,
   reasonLabel,
   sideLabel,
   spokenMoveAnnouncement,
-  TIME_CATEGORY_LABELS,
+  timeCategoryLabel,
   type SideColor,
 } from "./format";
+import { t } from "./i18n";
 import type {
   ActiveCareer,
   CareerRecord,
@@ -99,21 +100,69 @@ const UI_SCALE_OPTIONS = [80, 90, 100, 110, 120, 130, 150];
 const DEFAULT_UI_SCALE = 110;
 const MOVE_ANIMATION_KEY = "mss.moveAnimationMs";
 const DEFAULT_MOVE_ANIMATION_MS = 400;
-const MOVE_ANIMATION_OPTIONS = [
-  { value: 0, label: "关闭", short: "关闭" },
-  { value: 200, label: "快（200 毫秒）", short: "200 毫秒" },
-  { value: 400, label: "标准（400 毫秒）", short: "400 毫秒" },
-  { value: 650, label: "慢（650 毫秒）", short: "650 毫秒" },
-  { value: 900, label: "很慢（900 毫秒）", short: "900 毫秒" },
-];
+const UI_THEME_KEY = "mss.uiTheme";
+type UiTheme = "system" | "light" | "dark";
+const DEFAULT_UI_THEME: UiTheme = "system";
 
-const PUZZLE_DIFFICULTY_PRESETS: CSelectOption[] = [
-  { value: "easiest", label: "最容易", short: "最容易" },
-  { value: "easier", label: "较容易", short: "较容易" },
-  { value: "normal", label: "普通", short: "普通" },
-  { value: "harder", label: "较难", short: "较难" },
-  { value: "hardest", label: "最难", short: "最难" },
-];
+function moveAnimationOptions(): Array<{ value: number; label: string; short: string }> {
+  return [
+    {
+      value: 0,
+      label: t("settings.animationOptions.off"),
+      short: t("settings.animationOptions.offShort"),
+    },
+    {
+      value: 200,
+      label: t("settings.animationOptions.fast"),
+      short: t("settings.animationOptions.fastShort"),
+    },
+    {
+      value: 400,
+      label: t("settings.animationOptions.standard"),
+      short: t("settings.animationOptions.standardShort"),
+    },
+    {
+      value: 650,
+      label: t("settings.animationOptions.slow"),
+      short: t("settings.animationOptions.slowShort"),
+    },
+    {
+      value: 900,
+      label: t("settings.animationOptions.verySlow"),
+      short: t("settings.animationOptions.verySlowShort"),
+    },
+  ];
+}
+
+function puzzleDifficultyPresets(): CSelectOption[] {
+  return [
+    {
+      value: "easiest",
+      label: t("puzzles.difficultyOptions.easiest"),
+      short: t("puzzles.difficultyOptions.easiest"),
+    },
+    {
+      value: "easier",
+      label: t("puzzles.difficultyOptions.easier"),
+      short: t("puzzles.difficultyOptions.easier"),
+    },
+    {
+      value: "normal",
+      label: t("puzzles.difficultyOptions.normal"),
+      short: t("puzzles.difficultyOptions.normal"),
+    },
+    {
+      value: "harder",
+      label: t("puzzles.difficultyOptions.harder"),
+      short: t("puzzles.difficultyOptions.harder"),
+    },
+    {
+      value: "hardest",
+      label: t("puzzles.difficultyOptions.hardest"),
+      short: t("puzzles.difficultyOptions.hardest"),
+    },
+  ];
+}
 
 function formatAverageRating(value: number | null | undefined): string {
   if (value === null || value === undefined) return "—";
@@ -158,7 +207,10 @@ function lichessLevelForRating(rating: number): number {
 }
 
 function moveAnimationShort(ms: number): string {
-  return MOVE_ANIMATION_OPTIONS.find((option) => option.value === ms)?.short ?? `${ms} 毫秒`;
+  return (
+    moveAnimationOptions().find((option) => option.value === ms)?.short ??
+    t("settings.animationMs", { ms })
+  );
 }
 
 function loadMoveAnimationMs(): number {
@@ -191,6 +243,40 @@ function applyUiScale(scale: number): void {
   } catch {
     // ignore storage errors
   }
+}
+
+function resolveUiTheme(theme: UiTheme): "light" | "dark" {
+  if (theme === "system") {
+    try {
+      return window.matchMedia("(prefers-color-scheme: dark)").matches
+        ? "dark"
+        : "light";
+    } catch {
+      return "light";
+    }
+  }
+  return theme;
+}
+
+function applyUiTheme(theme: UiTheme): void {
+  const root = document.documentElement;
+  root.dataset.theme = resolveUiTheme(theme);
+  root.dataset.themePreference = theme;
+  try {
+    window.localStorage.setItem(UI_THEME_KEY, theme);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadUiTheme(): UiTheme {
+  try {
+    const raw = window.localStorage.getItem(UI_THEME_KEY);
+    if (raw === "light" || raw === "dark" || raw === "system") return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_UI_THEME;
 }
 
 interface CSelectOption {
@@ -245,9 +331,9 @@ function defaultSandboxSide(sideId: string, record?: EngineRecord): SandboxSideS
 function breakdownText(map: Record<string, number> | undefined, order: string[]): string {
   if (!map) return "—";
   const parts = order
-    .map((key) => `${PIECE_NAMES[key] ?? key} ${Number(map[key] ?? 0)}`)
+    .map((key) => `${pieceName(key)} ${Number(map[key] ?? 0)}`)
     .filter((part) => !part.endsWith(" 0"));
-  return parts.length > 0 ? parts.join(" · ") : "无";
+  return parts.length > 0 ? parts.join(" · ") : t("common.none");
 }
 
 function reasonBreakdown(map: Record<string, number> | undefined): string {
@@ -263,7 +349,7 @@ function annotationBreakdown(map: Record<string, number> | undefined): string {
   const order = ["brilliant", "good", "normal", "inaccuracy", "mistake", "blunder"];
   if (!map) return "—";
   return order
-    .map((key) => `${ANNOTATION_LABELS[key] ?? key} ${Number(map[key] ?? 0)}`)
+    .map((key) => `${annotationLabel(key)} ${Number(map[key] ?? 0)}`)
     .join(" · ");
 }
 
@@ -284,6 +370,7 @@ export class App {
   private starting = false;
   private casualTouched = false;
   private uiScale = DEFAULT_UI_SCALE;
+  private uiTheme: UiTheme = DEFAULT_UI_THEME;
   private moveAnimationMs = DEFAULT_MOVE_ANIMATION_MS;
   private autoCheckUpdate = false;
   private updateBusy = false;
@@ -340,6 +427,17 @@ export class App {
   async mount(): Promise<void> {
     this.uiScale = loadUiScale();
     applyUiScale(this.uiScale);
+    this.uiTheme = loadUiTheme();
+    applyUiTheme(this.uiTheme);
+    try {
+      window
+        .matchMedia("(prefers-color-scheme: dark)")
+        .addEventListener("change", () => {
+          if (this.uiTheme === "system") applyUiTheme("system");
+        });
+    } catch {
+      // matchMedia can be unavailable in headless contexts.
+    }
     this.moveAnimationMs = loadMoveAnimationMs();
     this.root.innerHTML = `
       <div id="screen-root"></div>
@@ -404,7 +502,7 @@ export class App {
           () => undefined,
         );
         this.gameView?.setAudioOptions(this.boardSoundEnabled, this.moveAnnounceEnabled);
-        if (this.moveAnnounceEnabled) announceBoardMove("着法播报已开启", true);
+        if (this.moveAnnounceEnabled) announceBoardMove(t("audio.moveAnnounceEnabled"), true);
         return;
       }
       if (this.screen === "setup") this.handleSetupChange(target);
@@ -438,6 +536,11 @@ export class App {
         getSettings().catch(() => ({} as Record<string, unknown>)),
       ]);
       this.catalog = catalog.games;
+      const savedTheme = settings.ui_theme;
+      if (savedTheme === "light" || savedTheme === "dark" || savedTheme === "system") {
+        this.uiTheme = savedTheme;
+        applyUiTheme(this.uiTheme);
+      }
       const savedScale = Number(settings.ui_scale);
       if (Number.isFinite(savedScale) && savedScale >= 70 && savedScale <= 200) {
         this.uiScale = Math.round(savedScale);
@@ -474,7 +577,7 @@ export class App {
       this.connectEvents();
       if (this.screen === "title") this.renderTitle();
     } catch (error) {
-      this.toast(`无法连接后端：${(error as Error).message}`, "error");
+      this.toast(t("toast.backendConnect", { error: (error as Error).message }), "error");
     }
   }
 
@@ -486,6 +589,12 @@ export class App {
     if (current) current.textContent = `${this.uiScale}%`;
   }
 
+  private setUiTheme(theme: UiTheme): void {
+    this.uiTheme = theme === "light" || theme === "dark" ? theme : "system";
+    applyUiTheme(this.uiTheme);
+    void saveSettings({ ui_theme: this.uiTheme }).catch(() => undefined);
+  }
+
   private async refreshUpdateStatus(): Promise<void> {
     try {
       const status = await getUpdateStatus();
@@ -495,7 +604,7 @@ export class App {
       if (updateStatus?.update_available && updateStatus.latest_version) {
         this.updateAvailableVersion = updateStatus.latest_version;
         if (!this.updateMessage) {
-          this.updateMessage = `发现新版本 ${updateStatus.latest_version}，可在“通用设置”中查看并更新。`;
+          this.updateMessage = t("update.found", { version: updateStatus.latest_version });
         }
         this.toast(this.updateMessage, "info");
       }
@@ -507,22 +616,25 @@ export class App {
   private async checkForUpdates(): Promise<void> {
     if (this.updateBusy) return;
     this.updateBusy = true;
-    this.updateMessage = "正在检查更新…";
+    this.updateMessage = t("update.checking");
     if (this.screen === "general-settings") this.renderGeneralSettings();
     try {
       const result = await checkUpdate(true);
       if (result.error) {
-        this.updateMessage = `检查更新失败：${result.error}`;
+        this.updateMessage = t("update.checkFailed", { error: result.error });
         this.updateAvailableVersion = null;
       } else if (result.update_available) {
         this.updateAvailableVersion = result.latest_version;
-        this.updateMessage = `发现新版本 ${result.latest_version}（当前 ${result.current_version}）`;
+        this.updateMessage = t("update.available", {
+          version: result.latest_version,
+          current: result.current_version,
+        });
       } else {
         this.updateAvailableVersion = null;
-        this.updateMessage = `当前已是最新版本（${result.current_version}）`;
+        this.updateMessage = t("update.latest", { version: result.current_version });
       }
     } catch (error) {
-      this.updateMessage = `检查更新失败：${(error as Error).message}`;
+      this.updateMessage = t("update.checkFailed", { error: (error as Error).message });
       this.updateAvailableVersion = null;
     } finally {
       this.updateBusy = false;
@@ -535,44 +647,40 @@ export class App {
     const target = this.updateAvailableVersion;
     if (!target) return;
     if (
-      !window.confirm(
-        `确定下载并安装版本 ${target} 吗？安装期间将暂停写入用户数据，完成后需要重启应用。`,
-      )
+      !window.confirm(t("update.confirmInstall", { version: target }))
     ) {
       return;
     }
     this.updateBusy = true;
-    this.updateMessage = "正在下载并安装更新…";
+    this.updateMessage = t("update.installing");
     if (this.screen === "general-settings") this.renderGeneralSettings();
     try {
       let result = await installUpdate(target, false);
       if (result.requires_confirmation) {
         if (
-          !window.confirm(
-            "固件分区已被修改，继续更新会覆盖这些修改。确定继续吗？",
-          )
+          !window.confirm(t("update.confirmOverwrite"))
         ) {
-          this.updateMessage = "已取消更新（分区修改未覆盖）。";
+          this.updateMessage = t("update.cancelledOverwrite");
           return;
         }
         result = await installUpdate(target, true);
       }
       if (!result.ok) {
-        this.updateMessage = `更新失败：${result.error ?? "未知错误"}`;
+        this.updateMessage = t("update.failed", {
+          error: result.error ?? t("update.unknownError"),
+        });
         return;
       }
       this.updateRestartRequired = true;
-      this.updateMessage = "更新已安装，需要重启应用后生效。";
+      this.updateMessage = t("update.installedRestart");
       if (
-        window.confirm(
-          "更新已安装，需要重启应用才能生效。现在退出应用吗？（稍后退出也可以，但请勿继续修改数据）",
-        )
+        window.confirm(t("update.confirmRestart"))
       ) {
         await this.exitApplication();
         return;
       }
     } catch (error) {
-      this.updateMessage = `更新失败：${(error as Error).message}`;
+      this.updateMessage = t("update.failed", { error: (error as Error).message });
     } finally {
       this.updateBusy = false;
       if (this.screen === "general-settings") this.renderGeneralSettings();
@@ -639,6 +747,8 @@ export class App {
   private handleCselectPick(id: string, value: string): void {
     if (id === "general-ui-scale") {
       this.setUiScale(Number(value) || DEFAULT_UI_SCALE);
+    } else if (id === "general-ui-theme") {
+      this.setUiTheme(value === "light" || value === "dark" ? value : "system");
     } else if (id === "settings-move-animation") {
       this.setMoveAnimationMs(Number(value));
     } else if (id === "setup-source") {
@@ -845,15 +955,15 @@ export class App {
       if (this.options) this.setup.casualRating = this.options.defaults.casual_rating;
       this.renderSetup();
     } else if (action === "reset-career") {
-      if (window.confirm("确定要重置生涯等级分、统计与历史记录吗？")) {
+      if (window.confirm(t("dialogs.resetCareer"))) {
         await this.resetCareer();
       }
     } else if (action === "reset-puzzle-stats") {
       if (!this.puzzleStatsResetArmed) {
         this.armPuzzleStatsReset();
         if (this.screen === "select") this.renderSelect();
-        this.toast("请再次点击确认重置以清空谜题统计", "warning");
-      } else if (window.confirm("确定要重置谜题统计数据吗？此操作不可恢复。")) {
+        this.toast(t("dialogs.resetPuzzleArm"), "warning");
+      } else if (window.confirm(t("dialogs.resetPuzzleConfirm"))) {
         await this.resetPuzzleStats();
       } else {
         this.disarmPuzzleStatsReset();
@@ -901,12 +1011,12 @@ export class App {
           <div class="title-card">
             <div class="title-logo">♞</div>
             <h1>MindSportsStudio</h1>
-            <p class="title-sub">正在退出…</p>
+            <p class="title-sub">${t("app.exiting")}</p>
           </div>
         </div>
       `;
     } catch (error) {
-      this.toast(`退出失败：${(error as Error).message}`, "error");
+      this.toast(t("app.exitFailed", { error: (error as Error).message }), "error");
       try {
         window.close();
       } catch {
@@ -923,9 +1033,7 @@ export class App {
       requireConfirm &&
       !this.gameView.isOver &&
       !window.confirm(
-        keepCareer
-          ? "当前生涯对局尚未结束，确定要离开吗？（对局会自动保存，可稍后继续）"
-          : "当前对局尚未结束，确定要离开吗？",
+        keepCareer ? t("dialogs.leaveCareer") : t("dialogs.leaveGame"),
       )
     ) {
       return false;
@@ -981,7 +1089,7 @@ export class App {
     const active = this.options?.active_career;
     if (!active) {
       await this.refreshOptions(false).catch(() => undefined);
-      this.toast("没有可继续的生涯对局", "warning");
+      this.toast(t("toast.noActiveCareer"), "warning");
       return;
     }
     try {
@@ -989,14 +1097,14 @@ export class App {
       this.lastMode = "career";
       this.mountGameView(view);
     } catch (error) {
-      this.toast(`无法继续生涯对局：${(error as Error).message}`, "error");
+      this.toast(t("toast.resumeCareerFailed", { error: (error as Error).message }), "error");
       await this.refreshOptions(false).catch(() => undefined);
     }
   }
 
   private async openGame(gameId: string): Promise<void> {
     if (gameId !== "chess") {
-      this.toast("桥牌玩法尚未迁入，敬请期待", "warning");
+      this.toast(t("toast.bridgeComingSoon"), "warning");
       return;
     }
     this.screen = "select";
@@ -1176,7 +1284,7 @@ export class App {
   private sandboxSideConfig(color: SideColor): Record<string, unknown> {
     const side = this.setup.sandbox[color];
     if (side.sideId === "human") {
-      return { id: "human", name: "玩家" };
+      return { id: "human", name: t("common.player") };
     }
     const record = this.engineById(side.sideId);
     const strength: Partial<EngineStrength> = {
@@ -1210,7 +1318,7 @@ export class App {
         career_mode: this.setup.careerMode,
         opponent_id: this.setup.opponentId,
         player_color: this.setup.color,
-        player_name: "玩家",
+        player_name: t("common.player"),
         ...time,
       };
       if (this.setup.careerMode === "casual") {
@@ -1243,7 +1351,7 @@ export class App {
         void this.refreshOptions(false);
       }
     } catch (error) {
-      this.toast(`无法开始对局：${(error as Error).message}`, "error");
+      this.toast(t("toast.startFailed", { error: (error as Error).message }), "error");
     } finally {
       this.starting = false;
     }
@@ -1255,7 +1363,7 @@ export class App {
         ? {
             mode: "career",
             career_mode: this.setup.careerMode,
-            player_name: "玩家",
+            player_name: t("common.player"),
           }
         : { mode: "sandbox" };
     return { ...base, external: "lichess", ...extra };
@@ -1264,7 +1372,7 @@ export class App {
   private async startExternalSession(extra: Record<string, unknown>): Promise<void> {
     if (this.starting) return;
     if (!this.lichessValid) {
-      this.toast("请先在设置中配置并验证有效的 Lichess API Token", "warning");
+      this.toast(t("toast.tokenRequired"), "warning");
       return;
     }
     this.starting = true;
@@ -1276,7 +1384,7 @@ export class App {
       this.lastMode = this.setupMode;
       this.mountGameView(view);
     } catch (error) {
-      this.toast(`无法开始 Lichess 外部对局：${(error as Error).message}`, "error");
+      this.toast(t("toast.startExternalFailed", { error: (error as Error).message }), "error");
       if (this.screen === "setup") this.renderSetup();
     } finally {
       this.starting = false;
@@ -1286,7 +1394,7 @@ export class App {
   private async startExternalSelectedGame(): Promise<void> {
     const gameId = this.lichessSelectedGameId;
     if (!gameId) {
-      this.toast("请先选择一个进行中的 Lichess 对局", "warning");
+      this.toast(t("setup.selectGameFirst"), "warning");
       return;
     }
     await this.startExternalSession({ lichess_game_id: gameId });
@@ -1336,29 +1444,29 @@ export class App {
         <div class="title-card">
           <div class="title-logo" aria-hidden="true">♞</div>
           <h1>MindSportsStudio</h1>
-          <p class="title-sub">多棋牌桌面平台 · 智力运动</p>
+          <p class="title-sub">${t("title.subtitle")}</p>
           <div class="title-games">
             <button type="button" class="game-tile" data-app-action="open-game" data-game="chess" ${
               chessAvailable ? "" : "disabled"
             }>
               <span class="game-tile-icon">♞</span>
               <span class="game-tile-text">
-                <strong>国际象棋</strong>
-                <small>${escapeHtml(chess?.note ?? "生涯模式 · 自由模式 · 引擎分析")}</small>
+                <strong>${t("catalog.chess")}</strong>
+                <small>${escapeHtml(chess?.note ?? t("catalog.chessNote"))}</small>
               </span>
             </button>
             <button type="button" class="game-tile ${bridgeAvailable ? "" : "coming"}" data-app-action="open-game" data-game="bridge">
               <span class="game-tile-icon">♣</span>
               <span class="game-tile-text">
-                <strong>桥牌</strong>
-                <small>${escapeHtml(bridge?.note ?? "即将推出")}</small>
+                <strong>${t("catalog.bridge")}</strong>
+                <small>${escapeHtml(bridge?.note ?? t("catalog.bridgeNote"))}</small>
               </span>
-              ${bridgeAvailable ? "" : `<span class="badge">即将推出</span>`}
+              ${bridgeAvailable ? "" : `<span class="badge">${t("catalog.bridgeNote")}</span>`}
             </button>
           </div>
           <div class="title-actions">
-            <button type="button" class="secondary" data-app-action="open-general-settings">通用设置</button>
-            <button type="button" class="exit-btn secondary" data-app-action="exit">退出</button>
+            <button type="button" class="secondary" data-app-action="open-general-settings">${t("title.generalSettings")}</button>
+            <button type="button" class="exit-btn secondary" data-app-action="exit">${t("common.exit")}</button>
           </div>
         </div>
       </div>
@@ -1379,12 +1487,12 @@ export class App {
           <div class="page-brand">
             <span class="brand-mark small-mark">♞</span>
             <div>
-              <h2>国际象棋</h2>
-              <div class="subtitle">选择模式，开始对局</div>
+              <h2>${t("catalog.chess")}</h2>
+              <div class="subtitle">${t("select.subtitle")}</div>
             </div>
           </div>
           <div class="header-actions">
-            <button type="button" class="secondary small" data-app-action="back-title">返回标题界面</button>
+            <button type="button" class="secondary small" data-app-action="back-title">${t("common.backTitle")}</button>
           </div>
         </header>
         <main class="select-layout">
@@ -1394,43 +1502,47 @@ export class App {
               <button type="button" class="mode-card career" data-app-action="choose-mode" data-mode="career">
                 <span class="mode-icon">🏆</span>
                 <span>
-                  <strong>生涯模式</strong>
-                  <small>排位 / 休闲对局，记录详细生涯数据；对局结束后可回放评注</small>
+                  <strong>${t("select.careerTitle")}</strong>
+                  <small>${t("select.careerDesc")}</small>
                 </span>
               </button>
               <button type="button" class="mode-card sandbox" data-app-action="choose-mode" data-mode="sandbox">
                 <span class="mode-icon">♟</span>
                 <span>
-                  <strong>自由模式</strong>
-                  <small>自由配置双方、棋力与初始局面；可提示、可分析、可随时开始下一局</small>
+                  <strong>${t("select.sandboxTitle")}</strong>
+                  <small>${t("select.sandboxDesc")}</small>
                 </span>
               </button>
               <button type="button" class="mode-card puzzle" data-app-action="open-lichess-puzzles">
                 <span class="mode-icon">🧩</span>
                 <span>
-                  <strong>Lichess 谜题</strong>
-                  <small>独立谜题页面：按难度匹配 Lichess 谜题，在本地棋盘上逐步解题${
+                  <strong>${t("select.puzzleTitle")}</strong>
+                  <small>${t("select.puzzleDesc")}${
                     this.lichessValid
                       ? this.lichessAccount?.username
-                        ? `（已连接 ${escapeHtml(this.lichessAccount.username)}）`
-                        : "（已连接 Lichess）"
-                      : "（需在设置中验证 Lichess API Token）"
+                        ? t("select.connectedUser", {
+                            username: this.lichessAccount.username,
+                          })
+                        : t("select.connected")
+                      : t("select.notConnected")
                   }</small>
                 </span>
               </button>
               <button type="button" class="mode-card settings" data-app-action="open-settings">
                 <span class="mode-icon">⚙</span>
                 <span>
-                  <strong>设置</strong>
-                  <small>引擎管理、Lichess API Token、自定义引擎等级分校准与界面偏好</small>
+                  <strong>${t("select.settingsTitle")}</strong>
+                  <small>${t("select.settingsDesc")}</small>
                 </span>
               </button>
             </div>
             <div class="info-box compact">
-              当前等级分 <b>${career?.rating ?? "—"}</b>
-              · 最高 <b>${career?.peak_rating ?? "—"}</b>
-              · 连胜 <b>${Math.max(0, career?.streak ?? 0)}</b>
-              · 生涯对局 <b>${career?.games ?? 0}</b>
+              ${t("select.infoBar", {
+                rating: career?.rating ?? "—",
+                peak: career?.peak_rating ?? "—",
+                streak: Math.max(0, career?.streak ?? 0),
+                games: career?.games ?? 0,
+              })}
             </div>
           </section>
           <section class="career-overview" id="career-overview">
@@ -1443,34 +1555,36 @@ export class App {
   }
 
   private activeCareerHtml(active: ActiveCareer): string {
-    const modeLabel = active.career_mode === "ranked" ? "排位" : "休闲";
-    const colorLabel = active.player_color === "white" ? "执白" : "执黑";
-    const turnLabel = active.turn === "white" ? "白方" : "黑方";
+    const modeLabel =
+      active.career_mode === "ranked" ? t("common.rankedShort") : t("common.casualShort");
+    const colorLabel =
+      active.player_color === "white" ? t("common.playWhite") : t("common.playBlack");
+    const turnLabel = active.turn === "white" ? t("format.sides.white") : t("format.sides.black");
     return `
       <div class="resume-card">
         <div class="resume-head">
-          <span class="badge accent">未完成的生涯对局</span>
+          <span class="badge accent">${t("select.active.title")}</span>
           <span class="muted small">${modeLabel} · ${colorLabel}</span>
         </div>
         <div class="resume-main">
           <strong>${escapeHtml(active.opponent_name)}</strong>
-          <span class="muted small">已走 ${active.moves} 步 · 当前${turnLabel}行棋</span>
+          <span class="muted small">${t("select.active.moves", { moves: active.moves, turn: turnLabel })}</span>
         </div>
-        <button type="button" class="primary" data-app-action="resume-career">继续生涯对局</button>
+        <button type="button" class="primary" data-app-action="resume-career">${t("select.active.resume")}</button>
       </div>
     `;
   }
 
   private careerOverviewHtml(career: CareerRecord | undefined, history: HistoryEntry[]): string {
     if (!career) {
-      return `<div class="panel"><div class="muted">加载生涯数据中…</div></div>`;
+      return `<div class="panel"><div class="muted">${t("select.career.loading")}</div></div>`;
     }
     const stats = career.stats;
     const played = career.wins + career.losses + career.draws;
     const winRate = played > 0 ? Math.round((career.wins / played) * 100) : 0;
     const historyHtml =
       history.length === 0
-        ? `<div class="muted">暂无对局记录</div>`
+        ? `<div class="muted">${t("select.career.noHistory")}</div>`
         : history
             .slice(0, 20)
             .map((entry) => this.historyRowHtml(entry))
@@ -1480,100 +1594,109 @@ export class App {
     const avgCp =
       stats?.avg_cp_loss !== null && stats?.avg_cp_loss !== undefined
         ? formatAverageCp(stats.avg_cp_loss)
-        : "—（需要引擎分析）";
+        : t("select.career.needsAnalysis");
     return `
       <div class="panel career-panel">
         <div class="panel-head">
-          <h2>生涯数据</h2>
-          <button type="button" class="link-btn" data-app-action="reset-career">重置生涯数据</button>
+          <h2>${t("select.career.title")}</h2>
+          <button type="button" class="link-btn" data-app-action="reset-career">${t("select.career.reset")}</button>
         </div>
         <div class="muted small panel-note" style="margin: -4px 0 10px">
-          详细统计按排位对局累计；休闲对局可在“最近对局”中展开查看本局详情。
+          ${t("select.career.note")}
         </div>
         <div class="rating-card">
           <div>
-            <div class="rating-label">当前等级分</div>
+            <div class="rating-label">${t("common.currentRating")}</div>
             <div class="rating-value">${career.rating}</div>
           </div>
           <div class="rating-side">
-            <div>最高 ${career.peak_rating}</div>
-            <div>连胜 ${Math.max(0, career.streak)} · 最佳 ${career.best_streak}</div>
+            <div>${t("select.career.peak", { value: career.peak_rating })}</div>
+            <div>${t("select.career.streakBest", {
+              streak: Math.max(0, career.streak),
+              best: career.best_streak,
+            })}</div>
           </div>
         </div>
         <div class="stat-grid five">
-          <div class="stat"><span>排位场次</span><b>${career.games}</b></div>
-          <div class="stat"><span>胜</span><b>${career.wins}</b></div>
-          <div class="stat"><span>和</span><b>${career.draws}</b></div>
-          <div class="stat"><span>负</span><b>${career.losses}</b></div>
-          <div class="stat"><span>胜率</span><b>${winRate}%</b></div>
+          <div class="stat"><span>${t("select.career.games")}</span><b>${career.games}</b></div>
+          <div class="stat"><span>${t("common.win")}</span><b>${career.wins}</b></div>
+          <div class="stat"><span>${t("common.draw")}</span><b>${career.draws}</b></div>
+          <div class="stat"><span>${t("common.loss")}</span><b>${career.losses}</b></div>
+          <div class="stat"><span>${t("select.career.winRate")}</span><b>${winRate}%</b></div>
         </div>
 
         <details class="career-fold" open>
-          <summary class="subhead">胜负和明细</summary>
+          <summary class="subhead">${t("select.career.sections.results")}</summary>
           <div class="career-section">
             ${recordRow(
-              "胜局（白 / 黑）",
-              `${career.wins}（白 ${stats?.wins_white ?? 0} / 黑 ${stats?.wins_black ?? 0}）`,
+              t("select.career.winsByColor"),
+              t("select.career.winsByColorValue", {
+                wins: career.wins,
+                white: stats?.wins_white ?? 0,
+                black: stats?.wins_black ?? 0,
+              }),
             )}
-            ${recordRow("胜局方式", reasonBreakdown(stats?.wins_by_reason))}
-            ${recordRow("败局方式", reasonBreakdown(stats?.losses_by_reason))}
-            ${recordRow("和局方式", reasonBreakdown(stats?.draws_by_reason))}
+            ${recordRow(t("select.career.winReasons"), reasonBreakdown(stats?.wins_by_reason))}
+            ${recordRow(t("select.career.lossReasons"), reasonBreakdown(stats?.losses_by_reason))}
+            ${recordRow(t("select.career.drawReasons"), reasonBreakdown(stats?.draws_by_reason))}
           </div>
         </details>
 
         <details class="career-fold" open>
-          <summary class="subhead">着子与吃子</summary>
+          <summary class="subhead">${t("select.career.sections.material")}</summary>
           <div class="career-section">
             ${recordRow(
-              `着子 ${stats?.moves ?? 0}`,
+              t("select.career.movesCount", { count: stats?.moves ?? 0 }),
               breakdownText(stats?.moves_by_piece, PIECE_ORDER),
             )}
             ${recordRow(
-              `吃子 ${stats?.captures ?? 0}`,
+              t("select.career.capturesCount", { count: stats?.captures ?? 0 }),
               breakdownText(stats?.captures_by_piece, CAPTURE_ORDER),
             )}
             ${recordRow(
-              `被吃子 ${stats?.lost_pieces ?? 0}`,
+              t("select.career.lostCount", { count: stats?.lost_pieces ?? 0 }),
               breakdownText(stats?.lost_by_piece, CAPTURE_ORDER),
             )}
             ${recordRow(
-              "过路兵 / 王车易位",
-              `吃过路兵 ${stats?.en_passant ?? 0} · 王翼 ${stats?.castle_kingside ?? 0} · 后翼 ${
-                stats?.castle_queenside ?? 0
-              }`,
+              t("select.career.specialMoves"),
+              t("select.career.specialMovesValue", {
+                enPassant: stats?.en_passant ?? 0,
+                kingside: stats?.castle_kingside ?? 0,
+                queenside: stats?.castle_queenside ?? 0,
+              }),
             )}
             ${recordRow(
-              `兵升变 ${stats?.promotions ?? 0}`,
+              t("select.career.promotions", { count: stats?.promotions ?? 0 }),
               breakdownText(stats?.promotions_by_piece, PROMO_ORDER),
             )}
             ${recordRow(
-              "将军 / 被将军 / 悔棋",
+              t("select.career.checksUndo"),
               `${stats?.checks_given ?? 0} / ${stats?.times_checked ?? 0} / ${stats?.undos ?? 0}`,
             )}
           </div>
         </details>
 
         <details class="career-fold" open>
-          <summary class="subhead">着法评注</summary>
+          <summary class="subhead">${t("select.career.sections.annotations")}</summary>
           <div class="career-section">
-            ${recordRow("评注统计", annotationBreakdown(stats?.annotations))}
+            ${recordRow(t("select.career.annotationStats"), annotationBreakdown(stats?.annotations))}
           </div>
         </details>
 
         <details class="career-fold" open>
-          <summary class="subhead">时间与效率</summary>
+          <summary class="subhead">${t("select.career.sections.time")}</summary>
           <div class="career-section">
-            ${recordRow("平均厘兵损失", escapeHtml(avgCp))}
-            ${recordRow("平均着子时间", formatSeconds(stats?.avg_move_time_ms ?? null))}
-            ${recordRow("平均棋局时长", formatSeconds(stats?.avg_game_duration_ms ?? null))}
+            ${recordRow(t("select.career.avgCpLoss"), escapeHtml(avgCp))}
+            ${recordRow(t("select.career.avgMoveTime"), formatSeconds(stats?.avg_move_time_ms ?? null))}
+            ${recordRow(t("select.career.avgGameDuration"), formatSeconds(stats?.avg_game_duration_ms ?? null))}
             ${recordRow(
-              "思考总时长（己方 / 对方）",
+              t("select.career.thinkTotal"),
               `${formatSeconds(stats?.player_think_ms ?? 0)} / ${formatSeconds(
                 stats?.opponent_think_ms ?? 0,
               )}`,
             )}
             ${recordRow(
-              "半回合最长 / 最短",
+              t("select.career.halfmoveLongest"),
               `${formatSeconds(stats?.longest_move_ms ?? 0)} / ${formatSeconds(
                 stats?.shortest_move_ms ?? null,
               )}`,
@@ -1582,29 +1705,41 @@ export class App {
         </details>
 
         <details class="career-fold" open>
-          <summary class="subhead">历史记录</summary>
+          <summary class="subhead">${t("select.career.sections.history")}</summary>
           <div class="career-section">
             ${recordRow(
-              "胜局最大劣势（被扳回）",
-              `${stats?.best_comeback_cp ?? 0} 厘兵（${formatCp(stats?.best_comeback_cp ?? 0)}）`,
+              t("select.career.bestComeback"),
+              t("select.career.cpValue", {
+                cp: stats?.best_comeback_cp ?? 0,
+                formatted: formatCp(stats?.best_comeback_cp ?? 0),
+              }),
             )}
             ${recordRow(
-              "败局最大优势（被逆转）",
-              `${stats?.worst_blown_lead_cp ?? 0} 厘兵（${formatCp(stats?.worst_blown_lead_cp ?? 0)}）`,
+              t("select.career.worstBlownLead"),
+              t("select.career.cpValue", {
+                cp: stats?.worst_blown_lead_cp ?? 0,
+                formatted: formatCp(stats?.worst_blown_lead_cp ?? 0),
+              }),
             )}
             ${recordRow(
-              "单步最大优势提升",
-              `${stats?.max_move_gain_cp ?? 0} 厘兵（${formatCp(stats?.max_move_gain_cp ?? 0)}）`,
+              t("select.career.maxMoveGain"),
+              t("select.career.cpValue", {
+                cp: stats?.max_move_gain_cp ?? 0,
+                formatted: formatCp(stats?.max_move_gain_cp ?? 0),
+              }),
             )}
             ${recordRow(
-              "单步最大劣势损失",
-              `${stats?.max_move_loss_cp ?? 0} 厘兵（${formatCp(-(stats?.max_move_loss_cp ?? 0))}）`,
+              t("select.career.maxMoveLoss"),
+              t("select.career.cpValue", {
+                cp: stats?.max_move_loss_cp ?? 0,
+                formatted: formatCp(-(stats?.max_move_loss_cp ?? 0)),
+              }),
             )}
           </div>
         </details>
 
         <details class="career-fold" open>
-          <summary class="subhead">最近对局</summary>
+          <summary class="subhead">${t("select.career.recentGames")}</summary>
           <div class="history-list tall">${historyHtml}</div>
         </details>
       </div>
@@ -1613,9 +1748,17 @@ export class App {
 
   private historyRowHtml(entry: HistoryEntry): string {
     const modeLabel =
-      entry.mode === "ranked" ? "排位" : entry.mode === "casual" ? "休闲" : "沙盒";
+      entry.mode === "ranked"
+        ? t("common.rankedShort")
+        : entry.mode === "casual"
+          ? t("common.casualShort")
+          : t("common.sandbox");
     const resultLabel =
-      entry.result === "win" ? "胜" : entry.result === "loss" ? "负" : "和";
+      entry.result === "win"
+        ? t("common.win")
+        : entry.result === "loss"
+          ? t("common.loss")
+          : t("common.draw");
     const delta = entry.mode === "ranked" ? `${entry.delta > 0 ? "+" : ""}${entry.delta}` : "±0";
     const date = new Date(entry.played_at).toLocaleString("zh-CN", {
       month: "2-digit",
@@ -1627,28 +1770,39 @@ export class App {
     const detail = stats
       ? `
         <details class="history-details">
-          <summary>本局详情</summary>
+          <summary>${t("select.career.gameDetails")}</summary>
           <div class="history-stats">
-            <div>着子 ${stats.moves ?? 0}（${escapeHtml(
-              breakdownText(stats.moves_by_piece, PIECE_ORDER),
-            )}）</div>
-            <div>吃子 ${stats.captures ?? 0}（${escapeHtml(
-              breakdownText(stats.captures_by_piece, CAPTURE_ORDER),
-            )}） · 被吃 ${stats.lost_pieces ?? 0}</div>
-            <div>易位 王翼 ${stats.castle_kingside ?? 0} / 后翼 ${
-              stats.castle_queenside ?? 0
-            } · 过路兵 ${stats.en_passant ?? 0} · 升变 ${stats.promotions ?? 0}</div>
-            <div>将军 ${stats.checks_given ?? 0} · 被将军 ${stats.times_checked ?? 0} · 悔棋 ${
-              stats.undos ?? 0
-            }</div>
-            <div>评注：${escapeHtml(annotationBreakdown(stats.annotations))}</div>
-            <div>平均损失 ${
-              stats.avg_cp_loss !== null && stats.avg_cp_loss !== undefined
-                ? `${Number(stats.avg_cp_loss).toFixed(1)} 厘兵`
-                : "—"
-            } · 着子时间 ${formatSeconds(stats.avg_move_time_ms ?? null)} · 用时 ${formatSeconds(
-              stats.game_duration_ms ?? null,
-            )}</div>
+            <div>${t("select.career.detail.moves", {
+              count: stats.moves ?? 0,
+              breakdown: breakdownText(stats.moves_by_piece, PIECE_ORDER),
+            })}</div>
+            <div>${t("select.career.detail.captures", {
+              count: stats.captures ?? 0,
+              breakdown: breakdownText(stats.captures_by_piece, CAPTURE_ORDER),
+              lost: stats.lost_pieces ?? 0,
+            })}</div>
+            <div>${t("select.career.detail.special", {
+              kingside: stats.castle_kingside ?? 0,
+              queenside: stats.castle_queenside ?? 0,
+              enPassant: stats.en_passant ?? 0,
+              promotions: stats.promotions ?? 0,
+            })}</div>
+            <div>${t("select.career.detail.checks", {
+              checks: stats.checks_given ?? 0,
+              timesChecked: stats.times_checked ?? 0,
+              undos: stats.undos ?? 0,
+            })}</div>
+            <div>${t("select.career.detail.annotations", {
+              annotations: annotationBreakdown(stats.annotations),
+            })}</div>
+            <div>${t("select.career.detail.timing", {
+              avg:
+                stats.avg_cp_loss !== null && stats.avg_cp_loss !== undefined
+                  ? t("format.centipawns", { value: Number(stats.avg_cp_loss).toFixed(1) })
+                  : "—",
+              moveTime: formatSeconds(stats.avg_move_time_ms ?? null),
+              duration: formatSeconds(stats.game_duration_ms ?? null),
+            })}</div>
           </div>
         </details>
       `
@@ -1659,9 +1813,9 @@ export class App {
           <span class="result-tag ${entry.result}">${resultLabel}</span>
           <span class="badge">${modeLabel}</span>
           <strong>${escapeHtml(entry.opponent_name)}</strong>
-          <span class="muted small">执${entry.player_color === "white" ? "白" : "黑"} · ${escapeHtml(
-            reasonLabel(entry.reason),
-          )}</span>
+          <span class="muted small">${t("select.career.playedAs", {
+            color: entry.player_color === "white" ? t("common.whiteShort") : t("common.blackShort"),
+          })} · ${escapeHtml(reasonLabel(entry.reason))}</span>
         </div>
         <div class="history-meta">
           <span>${escapeHtml(date)}</span>
@@ -1676,7 +1830,7 @@ export class App {
   private renderSetup(): void {
     this.screen = "setup";
     const mode = this.setupMode;
-    let body = `<div class="muted">加载对局配置中…</div>`;
+    let body = `<div class="muted">${t("setup.loading")}</div>`;
     if (this.options) {
       body =
         mode === "career"
@@ -1689,13 +1843,13 @@ export class App {
           <div class="page-brand">
             <span class="brand-mark small-mark">♞</span>
             <div>
-              <h2>${mode === "career" ? "生涯模式" : "自由模式（沙盒）"}</h2>
-              <div class="subtitle">配置对局后开始</div>
+              <h2>${mode === "career" ? t("select.careerTitle") : t("setup.sandboxTitle")}</h2>
+              <div class="subtitle">${t("setup.subtitle")}</div>
             </div>
           </div>
           <div class="header-actions">
-            <button type="button" class="secondary small" data-app-action="back-select">返回选择页</button>
-            <button type="button" class="secondary small" data-app-action="back-title">返回标题界面</button>
+            <button type="button" class="secondary small" data-app-action="back-select">${t("common.backSelect")}</button>
+            <button type="button" class="secondary small" data-app-action="back-title">${t("common.backTitle")}</button>
           </div>
         </header>
         <main class="setup-page">
@@ -1708,16 +1862,24 @@ export class App {
   private timeSelectOptions(): CSelectOption[] {
     const options = this.options;
     const list: CSelectOption[] = [
-      { value: "none", label: "通讯棋（不限时）", short: "不限时" },
+      {
+        value: "none",
+        label: t("setup.timeCorrespondence"),
+        short: t("common.unlimited"),
+      },
     ];
     for (const tc of options?.time_controls ?? []) {
       list.push({
         value: tc.key,
-        label: `${tc.key} · ${TIME_CATEGORY_LABELS[tc.category] ?? tc.category}`,
+        label: `${tc.key} · ${timeCategoryLabel(tc.category)}`,
         short: tc.key,
       });
     }
-    list.push({ value: "custom", label: "自定义时间…", short: "自定义" });
+    list.push({
+      value: "custom",
+      label: t("setup.customTime"),
+      short: t("common.custom"),
+    });
     return list;
   }
 
@@ -1734,7 +1896,7 @@ export class App {
 
   private customTimeSummary(): string {
     const { minutes, increment } = this.customTimeValues();
-    if (minutes <= 0) return "通讯棋（不限时）";
+    if (minutes <= 0) return t("setup.timeCorrespondence");
     const estimate = minutes + increment * (2 / 3);
     const category =
       estimate < 3
@@ -1744,9 +1906,12 @@ export class App {
           : estimate < 25
             ? "rapid"
             : "classical";
-    return `${minutes} 分钟 + ${increment} 秒/步 · ${
-      TIME_CATEGORY_LABELS[category] ?? category
-    } · 思考提醒 ${defaultReminderForTime(minutes, increment)} 秒`;
+    return t("setup.customSummary", {
+      minutes,
+      increment,
+      category: timeCategoryLabel(category),
+      reminder: defaultReminderForTime(minutes, increment),
+    });
   }
 
   private customTimeHtml(): string {
@@ -1755,11 +1920,11 @@ export class App {
       <div class="custom-time-box">
         <div class="lichess-form-grid two">
           <div class="field compact">
-            <label for="custom-minutes">基础时间（分钟）</label>
+            <label for="custom-minutes">${t("setup.baseMinutes")}</label>
             <input id="custom-minutes" type="number" min="0" max="600" step="0.5" value="${minutes}" data-field="custom-minutes" />
           </div>
           <div class="field compact">
-            <label for="custom-increment">每步加秒（秒）</label>
+            <label for="custom-increment">${t("setup.incrementSeconds")}</label>
             <input id="custom-increment" type="number" min="0" max="300" step="1" value="${increment}" data-field="custom-increment" />
           </div>
         </div>
@@ -1773,7 +1938,7 @@ export class App {
   private timeControlFieldHtml(note = ""): string {
     return `
       <div class="field">
-        <label>时间控制</label>
+        <label>${t("setup.timeControl")}</label>
         ${cselectHtml("setup-time", this.setup.timeKey, this.timeSelectOptions())}
         ${this.setup.timeKey === "custom" ? this.customTimeHtml() : ""}
         ${note ? `<div class="muted small">${escapeHtml(note)}</div>` : ""}
@@ -1783,19 +1948,21 @@ export class App {
 
   private sourceSelectFieldHtml(): string {
     const sourceOptions: CSelectOption[] = [
-      { value: "local", label: "本地对局", short: "本地对局" },
+      { value: "local", label: t("setup.sourceLocal"), short: t("setup.sourceLocal") },
       {
         value: "lichess",
         label: this.lichessValid
-          ? "Lichess 外部对弈"
-          : "Lichess 外部对弈（需先在设置中验证 Token）",
-        short: this.lichessValid ? "Lichess 外部对弈" : "Lichess（不可用）",
+          ? t("setup.sourceLichess")
+          : t("setup.sourceLichessDisabled"),
+        short: this.lichessValid
+          ? t("setup.sourceLichess")
+          : t("setup.sourceLichessUnavailable"),
         disabled: !this.lichessValid,
       },
     ];
     return `
       <div class="field">
-        <label>对局来源</label>
+        <label>${t("setup.source")}</label>
         ${cselectHtml(
           "setup-source",
           this.setup.external ? "lichess" : "local",
@@ -1804,18 +1971,18 @@ export class App {
         <div class="setup-source-note">
           <span class="badge ${this.lichessValid ? "accent" : ""}">${
             this.lichessValid
-              ? `Lichess 已连接${
-                  this.lichessAccount?.username
-                    ? ` · ${escapeHtml(this.lichessAccount.username)}`
-                    : ""
-                }`
+              ? this.lichessAccount?.username
+                ? t("setup.lichessConnectedUser", {
+                    username: this.lichessAccount.username,
+                  })
+                : t("setup.lichessConnected")
               : this.lichessTokenBusy
-                ? "验证 Lichess Token 中…"
-                : "Lichess 未验证"
+                ? t("setup.lichessVerifying")
+                : t("setup.lichessUnverified")
           }</span>
           ${
             !this.lichessValid
-              ? `<button type="button" class="small secondary" data-app-action="open-settings">配置 Lichess Token</button>`
+              ? `<button type="button" class="small secondary" data-app-action="open-settings">${t("setup.configureToken")}</button>`
               : ""
           }
         </div>
@@ -1824,25 +1991,36 @@ export class App {
   }
 
   private setupColorFieldHtml(): string {
+    const whiteOption: CSelectOption = {
+      value: "white",
+      label: t("setup.colorWhite"),
+      short: t("common.playWhite"),
+    };
+    const blackOption: CSelectOption = {
+      value: "black",
+      label: t("setup.colorBlack"),
+      short: t("common.playBlack"),
+    };
     const colorOptions: CSelectOption[] = this.setup.external
       ? [
-          { value: "random", label: "随机执子", short: "随机" },
-          { value: "white", label: "执白（先手）", short: "执白" },
-          { value: "black", label: "执黑（后手）", short: "执黑" },
+          {
+            value: "random",
+            label: t("setup.colorRandom"),
+            short: t("common.random"),
+          },
+          whiteOption,
+          blackOption,
         ]
-      : [
-          { value: "white", label: "执白（先手）", short: "执白" },
-          { value: "black", label: "执黑（后手）", short: "执黑" },
-        ];
+      : [whiteOption, blackOption];
     const value = this.setup.external ? this.lichessAiColor : this.setup.color;
     const note = this.setup.external
       ? this.setupUsesLichessAi()
-        ? "执子用于与 Lichess 电脑的对局。"
-        : "选择进行中的 Lichess 对局时将自动使用你在该局中的执子。"
+        ? t("setup.colorNoteAi")
+        : t("setup.colorNoteHuman")
       : "";
     return `
       <div class="field">
-        <label>执棋</label>
+        <label>${t("setup.color")}</label>
         ${cselectHtml("setup-color", value, colorOptions)}
         ${note ? `<div class="muted small">${escapeHtml(note)}</div>` : ""}
       </div>
@@ -1854,8 +2032,8 @@ export class App {
       this.lichessGames.length === 0
         ? `<div class="muted small">${
             this.lichessGamesBusy
-              ? "正在读取进行中的 Lichess 对局…"
-              : "暂无进行中的 Lichess 对局，请先在 lichess.org 创建或开始一局。"
+              ? t("setup.games.loading")
+              : t("setup.games.empty")
           }</div>`
         : this.lichessGames
             .map((game) => {
@@ -1871,12 +2049,16 @@ export class App {
                     <strong>${escapeHtml(game.opponent.name)}</strong>
                     <span class="muted small">${escapeHtml(
                       game.speed ?? game.perf ?? game.variant ?? "standard",
-                    )}${game.rated ? " · 计分" : ""}${
+                    )}${game.rated ? t("setup.games.rated") : ""}${
                       game.opponent.rating ? ` · ${game.opponent.rating}` : ""
                     }</span>
                   </span>
                   <span class="badge ${game.is_my_turn ? "accent" : ""}">${
-                    selected ? "已选择" : game.is_my_turn ? "你的回合" : "等待对手"
+                    selected
+                      ? t("setup.games.selected")
+                      : game.is_my_turn
+                        ? t("setup.games.yourTurn")
+                        : t("setup.games.waiting")
                   }</span>
                 </button>
               `;
@@ -1884,11 +2066,11 @@ export class App {
             .join("");
     return `
       <div class="panel-head">
-        <h3 class="subhead">进行中的 Lichess 对局</h3>
+        <h3 class="subhead">${t("setup.games.title")}</h3>
         <div class="panel-head-actions">
           <button type="button" class="secondary small" data-app-action="setup-lichess-refresh" ${
             this.lichessGamesBusy ? "disabled" : ""
-          }>${this.lichessGamesBusy ? "刷新中…" : "刷新"}</button>
+          }>${this.lichessGamesBusy ? t("common.refreshing") : t("common.refresh")}</button>
         </div>
       </div>
       <div class="lichess-list">${gamesHtml}</div>
@@ -1905,7 +2087,7 @@ export class App {
     if (!this.setup.external) {
       return `<button type="button" class="primary wide" data-app-action="start-game" ${
         this.starting ? "disabled" : ""
-      }>${this.setupMode === "career" ? "开始对局" : "开始自由对局"}</button>`;
+      }>${this.setupMode === "career" ? t("setup.start") : t("setup.startSandbox")}</button>`;
     }
     if (this.setupUsesLichessAi()) {
       const ranked = this.setup.careerMode === "ranked";
@@ -1916,12 +2098,15 @@ export class App {
       return `
         <button type="button" class="primary wide" data-app-action="setup-lichess-challenge" ${
           disabled ? "disabled" : ""
-        }>开始 Lichess ${ranked ? "排位" : "休闲"}电脑对局（${
-          ranked ? "自动等级" : "等级"
-        } ${level}，评分约 ${estimate}）</button>
+        }>${t("setup.startLichessAi", {
+          mode: ranked ? t("common.rankedShort") : t("common.casualShort"),
+          levelKind: ranked ? t("setup.autoLevel") : t("setup.level"),
+          level,
+          estimate,
+        })}</button>
         ${
           !realtime
-            ? `<div class="muted small">通讯棋（不限时）会创建 Lichess 不限时对局，不设计时钟。</div>`
+            ? `<div class="muted small">${t("setup.unlimitedNote")}</div>`
             : ""
         }
       `;
@@ -1930,15 +2115,15 @@ export class App {
       this.lichessValid && !this.starting && Boolean(this.lichessSelectedGameId);
     return `<button type="button" class="primary wide" data-app-action="start-lichess-game" ${
       canStart ? "" : "disabled"
-    }>开始所选 Lichess 对局</button>`;
+    }>${t("setup.startSelectedGame")}</button>`;
   }
 
   private careerSetupHtml(options: ChessOptions): string {
     const ranked = this.setup.careerMode === "ranked";
     const modeTabs = `
       <div class="sub-tabs">
-        <button type="button" class="${ranked ? "active" : ""}" data-app-action="career-mode" data-career-mode="ranked">排位赛</button>
-        <button type="button" class="${!ranked ? "active" : ""}" data-app-action="career-mode" data-career-mode="casual">休闲赛</button>
+        <button type="button" class="${ranked ? "active" : ""}" data-app-action="career-mode" data-career-mode="ranked">${t("common.ranked")}</button>
+        <button type="button" class="${!ranked ? "active" : ""}" data-app-action="career-mode" data-career-mode="casual">${t("common.casual")}</button>
       </div>
     `;
     const recommended = options.defaults.recommended_elo;
@@ -1949,25 +2134,25 @@ export class App {
         const estimate = this.lichessLevelEstimate(level);
         opponentHtml = `
           <div class="field">
-            <label>对手棋力</label>
-            <div class="readonly-value">Lichess 电脑 · 自动等级 ${level}（参考评分约 ${estimate}）</div>
-            <div class="muted small">排位赛按当前等级分 <b>${options.career.rating}</b> 自动匹配 Lichess Stockfish 等级；走子与认输通过 Board API 提交，结果计入排位等级分与生涯统计。</div>
+            <label>${t("setup.opponentStrength")}</label>
+            <div class="readonly-value">${t("setup.lichessRankedOpponent", { level, estimate })}</div>
+            <div class="muted small">${t("setup.lichessRankedNote", { rating: options.career.rating })}</div>
           </div>
         `;
       } else {
         const opponentSelect = `
           <div class="field">
-            <label>对手棋力</label>
+            <label>${t("setup.opponentStrength")}</label>
             ${cselectHtml("setup-lichess-opponent", this.lichessCasualOpponent, [
               {
                 value: "ai",
-                label: "Lichess 电脑（可选等级 1–8）",
-                short: "Lichess 电脑",
+                label: t("setup.lichessAiOption"),
+                short: t("setup.lichessAiShort"),
               },
               {
                 value: "human",
-                label: "人类对手（Lichess 用户）",
-                short: "人类对手",
+                label: t("setup.lichessHumanOption"),
+                short: t("setup.lichessHumanShort"),
               },
             ])}
           </div>
@@ -1979,24 +2164,27 @@ export class App {
             const value = index + 1;
             return {
               value: String(value),
-              label: `等级 ${value}（参考评分约 ${this.lichessLevelEstimate(value)}）`,
-              short: `等级 ${value}`,
+              label: t("setup.aiLevelOption", {
+                level: value,
+                estimate: this.lichessLevelEstimate(value),
+              }),
+              short: t("setup.aiLevelShort", { level: value }),
             };
           });
           opponentHtml = `
             ${opponentSelect}
             <div class="field">
-              <label>Lichess 电脑等级</label>
+              <label>${t("setup.lichessAiLevel")}</label>
               ${cselectHtml("lichess-ai-level", String(level), levelOptions)}
-              <div class="muted small">当前等级 ${level}（参考评分约 ${estimate}）；休闲赛不改变等级分，对局结果与详细统计仍计入“最近对局”记录。</div>
+              <div class="muted small">${t("setup.lichessAiNote", { level, estimate })}</div>
             </div>
           `;
         } else {
           opponentHtml = `
             ${opponentSelect}
             <div class="field">
-              <div class="readonly-value">人类对手（Lichess 外部对弈）</div>
-              <div class="muted small">休闲赛不改变等级分，对局结果与详细统计仍计入“最近对局”记录；可附着进行中的 Lichess 对局进行对弈。</div>
+              <div class="readonly-value">${t("setup.lichessHumanValue")}</div>
+              <div class="muted small">${t("setup.lichessHumanNote")}</div>
             </div>
             ${this.lichessGamesListHtml()}
           `;
@@ -2008,9 +2196,12 @@ export class App {
         : options.engines;
       const engineOptions: CSelectOption[] = careerEngines.map((engine) => ({
         value: engine.id,
-        label: `${engine.name} · ${engine.kind === "builtin" ? "内置" : "UCI"} · ${
-          engine.rating
-        }${engine.available ? "" : "（不可用）"}`,
+        label: t("setup.engineOption", {
+          name: engine.name,
+          kind: engine.kind === "builtin" ? t("common.builtin") : t("common.uci"),
+          rating: engine.rating,
+          unavailable: engine.available ? "" : t("common.unavailableSuffix"),
+        }),
         disabled: !engine.available,
       }));
       const selectedEngine = options.engines.find(
@@ -2018,32 +2209,36 @@ export class App {
       );
       const strengthControls = ranked
         ? `<div class="info-box">
-            排位赛会改变等级分，机器棋力由你的等级分决定：当前等级分 <b>${options.career.rating}</b>，
-            匹配参考强度约 <b>${recommended}</b>（UCI_Elo 会自动限制在 Stockfish 范围内）。
-            生涯模式对局中禁用提示与引擎分析，对局结束后可查看分析与回放评注。
+            ${t("setup.rankedInfo", {
+              rating: options.career.rating,
+              recommended,
+            })}
           </div>`
         : selectedEngine?.kind === "builtin"
           ? `<div class="info-box">
-              休闲赛不改变等级分。${escapeHtml(
-                selectedEngine.name,
-              )} 是内置固定棋力引擎（参考等级分 ${selectedEngine.rating}）；
-              若想按等级分调节机器棋力，请选择 Stockfish 19 或自定义 UCI 引擎。
+              ${t("setup.casualBuiltinInfo", {
+                name: selectedEngine.name,
+                rating: selectedEngine.rating,
+              })}
             </div>`
           : `<div class="field">
-            <label for="casual-rating">机器棋力（参考等级分）</label>
+            <label for="casual-rating">${t("setup.casualRatingLabel")}</label>
             <div class="range-row">
               <input id="casual-rating" type="range" min="1320" max="3190" step="10" value="${this.setup.casualRating}" data-field="casual-rating" />
               <span id="casual-rating-value" class="rating-badge">${this.setup.casualRating}</span>
             </div>
             <div class="range-meta">
-              <span class="muted">默认推荐：${recommended}（按你的等级分 ${options.career.rating}）</span>
-              <button type="button" class="link-btn" data-app-action="recommend-casual">使用推荐值</button>
+              <span class="muted">${t("setup.defaultRecommend", {
+                recommended,
+                rating: options.career.rating,
+              })}</span>
+              <button type="button" class="link-btn" data-app-action="recommend-casual">${t("setup.useRecommended")}</button>
             </div>
-            <div class="muted small">休闲赛不改变等级分，可按 UCI_Elo 范围（1320–3190）自由选择机器棋力；内置随机/贪心/Minimax 棋力固定。</div>
+            <div class="muted small">${t("setup.casualRatingNote")}</div>
           </div>`;
       opponentHtml = `
         <div class="field">
-          <label>对手棋力</label>
+          <label>${t("setup.opponentStrength")}</label>
           ${cselectHtml("career-opponent", this.setup.opponentId, engineOptions)}
         </div>
         ${strengthControls}
@@ -2052,16 +2247,16 @@ export class App {
     const missingStockfish =
       !this.setup.external && !options.stockfish.available
         ? `<div class="notice warning">
-            <div>未检测到内置 Stockfish ${escapeHtml(
-              options.stockfish.version,
-            )}。可前往设置下载官方二进制或管理引擎。</div>
-            <button type="button" class="small" data-app-action="open-settings">前往设置管理引擎</button>
+            <div>${t("setup.missingStockfish", {
+              version: options.stockfish.version,
+            })}</div>
+            <button type="button" class="small" data-app-action="open-settings">${t("setup.goSettings")}</button>
           </div>`
         : "";
     const timeNote = this.setup.external
       ? this.setupUsesLichessAi()
-        ? "时间控制用于与 Lichess 电脑的对局（通讯棋不限时会创建不设棋钟的 Lichess 不限时对局）。"
-        : "选择进行中的 Lichess 对局时以该局时间为准。"
+        ? t("setup.timeNoteLichessAi")
+        : t("setup.timeNoteLichessHuman")
       : "";
     return `
       ${modeTabs}
@@ -2079,9 +2274,9 @@ export class App {
     if (this.setup.external) {
       opponentHtml = `
         <div class="field">
-          <label>对手棋力</label>
-          <div class="readonly-value">人类对手（Lichess 外部对弈）</div>
-          <div class="muted small">沙盒模式下使用 Lichess 对局时，另一方只能是人类玩家，不允许机器与 Lichess 对战；可附着进行中的 Lichess 对局。</div>
+          <label>${t("setup.opponentStrength")}</label>
+          <div class="readonly-value">${t("setup.lichessHumanValue")}</div>
+          <div class="muted small">${t("setup.sandboxLichessNote")}</div>
         </div>
         ${this.lichessGamesListHtml()}
       `;
@@ -2089,12 +2284,19 @@ export class App {
       const opponentColor = otherColor(this.setup.color);
       const side = this.setup.sandbox[opponentColor];
       const engineOptions: CSelectOption[] = [
-        { value: "human", label: "人类玩家", short: "人类玩家" },
+        {
+          value: "human",
+          label: t("setup.humanOption"),
+          short: t("setup.humanOption"),
+        },
         ...options.engines.map((engine) => ({
           value: engine.id,
-          label: `${engine.name} · ${engine.kind === "builtin" ? "内置" : "UCI"} · ${
-            engine.rating
-          }${engine.available ? "" : "（不可用）"}`,
+          label: t("setup.engineOption", {
+            name: engine.name,
+            kind: engine.kind === "builtin" ? t("common.builtin") : t("common.uci"),
+            rating: engine.rating,
+            unavailable: engine.available ? "" : t("common.unavailableSuffix"),
+          }),
           disabled: !engine.available,
         })),
       ];
@@ -2107,21 +2309,21 @@ export class App {
             ${
               isUci
                 ? `<div class="field compact">
-                    <label>目标等级分（UCI_Elo）</label>
+                    <label>${t("setup.targetElo")}</label>
                     <input type="number" min="400" max="3500" step="10" value="${escapeHtml(
                       side.targetElo,
-                    )}" placeholder="留空 = 满棋力" data-field="sandbox-target-elo" data-color="${opponentColor}" />
+                    )}" placeholder="${t("setup.targetEloPlaceholder")}" data-field="sandbox-target-elo" data-color="${opponentColor}" />
                   </div>`
                 : ""
             }
             <div class="field compact">
-              <label>每步限时（秒）</label>
+              <label>${t("setup.timeLimit")}</label>
               <input type="number" min="0.05" max="30" step="0.05" value="${
                 side.timeLimit
               }" data-field="sandbox-time" data-color="${opponentColor}" />
             </div>
             <div class="field compact">
-              <label>搜索深度（0 = 自动）</label>
+              <label>${t("setup.searchDepth")}</label>
               <input type="number" min="0" max="30" step="1" value="${
                 side.depth
               }" data-field="sandbox-depth" data-color="${opponentColor}" />
@@ -2136,28 +2338,26 @@ export class App {
                       side.skill
                     }" data-field="sandbox-skill" data-color="${opponentColor}" />
                   </div>`
-                : `<div class="muted small">内置引擎无需 UCI 参数，深度影响棋力。</div>`
+                : `<div class="muted small">${t("setup.builtinNote")}</div>`
             }
           </div>
         `;
       }
       opponentHtml = `
         <div class="field">
-          <label>对手棋力</label>
+          <label>${t("setup.opponentStrength")}</label>
           ${cselectHtml("sandbox-opponent", side.sideId, engineOptions)}
           ${strength}
         </div>
       `;
     }
-    const timeNote = this.setup.external
-      ? "选择进行中的 Lichess 对局时以该局时间为准。"
-      : "";
+    const timeNote = this.setup.external ? t("setup.timeNoteLichessHuman") : "";
     return `
       ${this.sourceSelectFieldHtml()}
       ${
         this.setup.external
           ? ""
-          : `<div class="muted small">自由选择执棋与对手（人类 / 内置引擎 / 自定义 UCI 引擎），对局中可提示、可分析；点击“开始下一局”返回本页重新选择参数。</div>`
+          : `<div class="muted small">${t("setup.sandboxNote")}</div>`
       }
       ${this.setupColorFieldHtml()}
       ${opponentHtml}
@@ -2166,12 +2366,12 @@ export class App {
         this.setup.external
           ? ""
           : `<details class="advanced-details">
-              <summary>高级选项：初始局面 FEN（可选）</summary>
+              <summary>${t("setup.advancedFen")}</summary>
               <div class="field">
-                <label for="sandbox-fen">初始局面 FEN</label>
+                <label for="sandbox-fen">${t("setup.startFen")}</label>
                 <input id="sandbox-fen" type="text" value="${escapeHtml(
                   this.setup.sandbox.startFen,
-                )}" placeholder="留空使用标准初始局面" data-field="start-fen" />
+                )}" placeholder="${t("setup.startFenPlaceholder")}" data-field="start-fen" />
               </div>
             </details>`
       }
@@ -2188,47 +2388,63 @@ export class App {
           <div class="page-brand">
             <span class="brand-mark small-mark">⚙</span>
             <div>
-              <h2>通用设置</h2>
-              <div class="subtitle">应用界面与通用偏好</div>
+              <h2>${t("general.title")}</h2>
+              <div class="subtitle">${t("general.subtitle")}</div>
             </div>
           </div>
           <div class="header-actions">
-            <button type="button" class="secondary small" data-app-action="back-title">返回标题界面</button>
+            <button type="button" class="secondary small" data-app-action="back-title">${t("common.backTitle")}</button>
           </div>
         </header>
         <main class="settings-page">
           <section class="panel">
-            <div class="panel-head"><h2>界面</h2></div>
+            <div class="panel-head"><h2>${t("general.interfaceSection")}</h2></div>
             <div class="field">
-              <label>界面大小</label>
+              <label>${t("general.uiScale")}</label>
               ${cselectHtml(
                 "general-ui-scale",
                 String(this.uiScale),
                 UI_SCALE_OPTIONS.map((scale) => ({
                   value: String(scale),
-                  label: `${scale}%${scale === DEFAULT_UI_SCALE ? "（默认）" : ""}`,
+                  label:
+                    scale === DEFAULT_UI_SCALE
+                      ? t("general.uiScaleDefault", { scale })
+                      : `${scale}%`,
                   short: `${scale}%`,
                 })),
               )}
-              <div class="muted small">当前 <b id="ui-scale-current">${this.uiScale}%</b>；调整整个界面的缩放比例，立即生效并保存到数据目录。</div>
+              <div class="muted small">${t("general.uiScaleHint", {
+                current: `<b id="ui-scale-current">${this.uiScale}%</b>`,
+              })}</div>
+            </div>
+            <div class="field">
+              <label>${t("general.theme")}</label>
+              ${cselectHtml("general-ui-theme", this.uiTheme, [
+                { value: "system", label: t("general.themes.system") },
+                { value: "light", label: t("general.themes.light") },
+                { value: "dark", label: t("general.themes.dark") },
+              ])}
+              <div class="muted small">${t("general.themeHint")}</div>
             </div>
           </section>
           <section class="panel">
-            <div class="panel-head"><h2>软件更新</h2></div>
+            <div class="panel-head"><h2>${t("general.updateSection")}</h2></div>
             <label class="checkbox-row">
               <input type="checkbox" id="settings-auto-update" ${
                 this.autoCheckUpdate ? "checked" : ""
-              } /> 启动后自动检查更新（发现新版本时提示）
+              } /> ${t("general.autoCheckUpdate")}
             </label>
             <div class="inline-row">
               <button type="button" class="small" data-app-action="update-check" ${
                 this.updateBusy ? "disabled" : ""
-              }>${this.updateBusy ? "处理中…" : "检查更新"}</button>
+              }>${this.updateBusy ? t("common.processing") : t("update.check")}</button>
               ${
                 this.updateAvailableVersion
                   ? `<button type="button" class="primary small" data-app-action="update-install" ${
                       this.updateBusy ? "disabled" : ""
-                    }>安装 ${escapeHtml(this.updateAvailableVersion)}</button>`
+                    }>${t("update.installButton", {
+                      version: escapeHtml(this.updateAvailableVersion),
+                    })}</button>`
                   : ""
               }
             </div>
@@ -2239,10 +2455,10 @@ export class App {
             }
             ${
               this.updateRestartRequired
-                ? `<div class="notice warning">更新已安装，请退出并重新启动应用以生效。</div>`
+                ? `<div class="notice warning">${t("update.installedRestartNotice")}</div>`
                 : ""
             }
-            <p class="hint">更新会下载到临时目录，安装到非活动固件分区，并在下次启动时校验、测试和切换；修改过的分区需要确认覆盖。</p>
+            <p class="hint">${t("general.updateHint")}</p>
           </section>
         </main>
       </div>
@@ -2264,13 +2480,13 @@ export class App {
       this.screenRoot.innerHTML = `
         <div class="page-shell">
           <header class="page-header">
-            <div class="page-brand"><h2>设置</h2></div>
+            <div class="page-brand"><h2>${t("settings.title")}</h2></div>
             <div class="header-actions">
-              <button type="button" class="secondary small" data-app-action="back-select">返回选择页</button>
-              <button type="button" class="secondary small" data-app-action="back-title">返回标题界面</button>
+              <button type="button" class="secondary small" data-app-action="back-select">${t("common.backSelect")}</button>
+              <button type="button" class="secondary small" data-app-action="back-title">${t("common.backTitle")}</button>
             </div>
           </header>
-          <div class="panel"><div class="muted">加载设置中…</div></div>
+          <div class="panel"><div class="muted">${t("settings.loading")}</div></div>
         </div>
       `;
       return;
@@ -2279,124 +2495,133 @@ export class App {
     const rows = options.engines.map((engine) => this.engineRowHtml(engine, sandboxActive)).join("");
     const stockfishMissing = !options.stockfish.available
       ? `<div class="notice warning">
-           <div>内置 Stockfish ${escapeHtml(options.stockfish.version)} 不可用，请点击安装或添加自定义引擎。</div>
+           <div>${t("settings.stockfishMissing", {
+             version: options.stockfish.version,
+           })}</div>
            <button type="button" class="small" data-app-action="install-stockfish" ${
              this.installBusy ? "disabled" : ""
-           }>${this.installBusy ? "下载中…" : "下载 Stockfish 19"}</button>
+           }>${this.installBusy ? t("common.downloading") : t("settings.downloadStockfish")}</button>
          </div>`
-      : `<div class="muted small">内置引擎：Stockfish ${escapeHtml(options.stockfish.version)}（${
-          options.stockfish.bundled ? "随程序提供" : "已检测到本地二进制"
-        }）</div>`;
+      : `<div class="muted small">${t("settings.stockfishProvided", {
+          version: options.stockfish.version,
+          source: options.stockfish.bundled
+            ? t("settings.stockfishBundled")
+            : t("settings.stockfishLocal"),
+        })}</div>`;
     this.screenRoot.innerHTML = `
       <div class="page-shell">
         <header class="page-header">
           <div class="page-brand">
             <span class="brand-mark small-mark">⚙</span>
             <div>
-              <h2>设置</h2>
-              <div class="subtitle">引擎管理与棋盘显示</div>
+              <h2>${t("settings.title")}</h2>
+              <div class="subtitle">${t("settings.subtitle")}</div>
             </div>
           </div>
           <div class="header-actions">
-            <button type="button" class="secondary small" data-app-action="back-select">返回选择页</button>
-            <button type="button" class="secondary small" data-app-action="back-title">返回标题界面</button>
+            <button type="button" class="secondary small" data-app-action="back-select">${t("common.backSelect")}</button>
+            <button type="button" class="secondary small" data-app-action="back-title">${t("common.backTitle")}</button>
           </div>
         </header>
         <main class="settings-page">
           <section class="panel">
             <div class="panel-head">
-              <h2>引擎管理</h2>
-              <span class="muted small">${options.engines.length} 个引擎</span>
+              <h2>${t("settings.enginesSection")}</h2>
+              <span class="muted small">${t("settings.engineCount", {
+                count: options.engines.length,
+              })}</span>
             </div>
             ${stockfishMissing}
             <div class="engine-list">${rows}</div>
             <div class="engine-add">
-              <h3 class="subhead">添加自定义 UCI 引擎</h3>
-              <input id="engine-name" type="text" placeholder="名称（例如 MyEngine）" />
-              <input id="engine-path" type="text" placeholder="可执行文件路径" />
+              <h3 class="subhead">${t("settings.addEngineTitle")}</h3>
+              <input id="engine-name" type="text" placeholder="${t("settings.engineNamePlaceholder")}" />
+              <input id="engine-path" type="text" placeholder="${t("settings.enginePathPlaceholder")}" />
               <div class="inline-row">
                 <input id="engine-rating" type="number" min="100" max="4000" step="10" value="1500" />
-                <button type="button" data-app-action="engine-add">添加引擎</button>
+                <button type="button" data-app-action="engine-add">${t("settings.addEngine")}</button>
               </div>
             </div>
-            <p class="hint">
-              自定义引擎的参考等级分由你提供；可点击“对战校准并保存”，让该引擎与已知棋力的
-              Stockfish（按不同 UCI_Elo 基准）及内置引擎进行若干盘快棋，根据战绩估算并保存参考等级分。
-              内置 Stockfish 可在沙盒模式的“引擎棋力校对”面板中快速调节目标等级分。
-            </p>
+            <p class="hint">${t("settings.engineHint")}</p>
           </section>
           <section class="panel">
-            <div class="panel-head"><h2>棋盘显示</h2></div>
+            <div class="panel-head"><h2>${t("settings.boardSection")}</h2></div>
             <div class="field">
-              <label>着子动画</label>
+              <label>${t("settings.animation")}</label>
               ${cselectHtml(
                 "settings-move-animation",
                 String(this.moveAnimationMs),
-                MOVE_ANIMATION_OPTIONS.map((option) => ({
+                moveAnimationOptions().map((option) => ({
                   value: String(option.value),
                   label: option.label,
                   short: option.short,
                 })),
               )}
-              <div class="muted small">当前 <b id="move-animation-current">${escapeHtml(
-                moveAnimationShort(this.moveAnimationMs),
-              )}</b>；控制棋盘走子动画时长，选择“关闭”可禁用动画。</div>
+              <div class="muted small">${t("settings.animationHint", {
+                current: `<b id="move-animation-current">${escapeHtml(
+                  moveAnimationShort(this.moveAnimationMs),
+                )}</b>`,
+              })}</div>
             </div>
             <label class="checkbox-row">
               <input type="checkbox" id="settings-show-annotations" ${
                 showAnnotations ? "checked" : ""
-              } /> 默认显示棋盘着法评注与标注
+              } /> ${t("settings.showAnnotations")}
             </label>
             <label class="checkbox-row">
               <input type="checkbox" id="settings-board-sound" ${
                 this.boardSoundEnabled ? "checked" : ""
-              } /> 棋盘音效（走子、吃子、将军、对局结束）
+              } /> ${t("settings.boardSound")}
             </label>
             <label class="checkbox-row">
               <input type="checkbox" id="settings-move-announce" ${
                 this.moveAnnounceEnabled ? "checked" : ""
-              } /> 着法语音播报
+              } /> ${t("settings.moveAnnounce")}
             </label>
-            <p class="hint">生涯模式对局进行中不会显示引擎分析与评注；对局结束后可在棋局页查看。音效与播报为全局棋盘设置（棋局、谜题等页面生效），可随时关闭。</p>
+            <p class="hint">${t("settings.boardHint")}</p>
           </section>
           <section class="panel">
-            <div class="panel-head"><h2>对弈操作</h2></div>
+            <div class="panel-head"><h2>${t("settings.playSection")}</h2></div>
             <label class="checkbox-row">
               <input type="checkbox" id="settings-auto-confirm" ${
                 this.autoConfirmMove ? "checked" : ""
-              } /> 着子后自动确认（无需点击“确认”按钮）
+              } /> ${t("settings.autoConfirm")}
             </label>
-            <p class="hint">关闭时，走子后棋钟继续计时，需点击棋钟旁的“确认”按钮才完成着子并停钟；确认前可点击“撤销”恢复该步且不计入悔棋。通讯棋没有棋钟，但同样显示确认/撤销按钮。开启此项后走子立即完成。</p>
+            <p class="hint">${t("settings.autoConfirmHint")}</p>
           </section>
           <section class="panel">
             <div class="panel-head">
-              <h2>Lichess 适配（可选）</h2>
+              <h2>${t("settings.lichessSection")}</h2>
               <span class="badge ${this.lichessValid ? "accent" : ""}">${
                 this.lichessValid
-                  ? `已验证${this.lichessAccount?.username ? ` · ${escapeHtml(this.lichessAccount.username)}` : ""}`
+                  ? this.lichessAccount?.username
+                    ? t("settings.lichessVerifiedUser", {
+                        username: this.lichessAccount.username,
+                      })
+                    : t("settings.lichessVerified")
                   : this.lichessToken
-                    ? "未验证 / 无效"
-                    : "未配置"
+                    ? t("settings.lichessInvalid")
+                    : t("settings.lichessUnconfigured")
               }</span>
             </div>
             <div class="field">
-              <label for="settings-lichess-token">Lichess API Token</label>
+              <label for="settings-lichess-token">${t("settings.lichessTokenLabel")}</label>
               <input
                 id="settings-lichess-token"
                 type="password"
                 autocomplete="off"
                 value="${escapeHtml(this.lichessToken)}"
-                placeholder="在 lichess.org/account/oauth/token 创建并粘贴 Token"
+                placeholder="${t("settings.lichessTokenPlaceholder")}"
               />
-              <div class="muted small">Token 保存在 data/settings.json；仅当通过 Lichess API 验证后才可使用谜题页与生涯/沙盒模式中的 Lichess 外部对弈。</div>
+              <div class="muted small">${t("settings.lichessTokenHint")}</div>
             </div>
             <div class="inline-row">
               <button type="button" class="primary small" data-app-action="lichess-save-token" ${
                 this.lichessTokenBusy ? "disabled" : ""
-              }>${this.lichessTokenBusy ? "验证中…" : "保存并验证"}</button>
+              }>${this.lichessTokenBusy ? t("settings.verifying") : t("settings.saveVerify")}</button>
               <button type="button" class="secondary small" data-app-action="lichess-clear-token" ${
                 this.lichessTokenBusy ? "disabled" : ""
-              }>清除 Token</button>
+              }>${t("settings.clearToken")}</button>
             </div>
             ${
               this.lichessError
@@ -2405,19 +2630,19 @@ export class App {
             }
             ${
               this.lichessValid && this.lichessAccount
-                ? `<div class="info-box compact">已连接 Lichess 账号 <b>${escapeHtml(
-                    this.lichessAccount.username,
-                  )}</b>${
-                    this.lichessAccount.ratings &&
-                    Object.keys(this.lichessAccount.ratings).length > 0
-                      ? ` · ${Object.entries(this.lichessAccount.ratings)
-                          .map(([key, value]) => `${escapeHtml(key)} ${value}`)
-                          .join(" · ")}`
-                      : ""
-                  }</div>`
+                ? `<div class="info-box compact">${t("settings.lichessConnectedAccount", {
+                    account: `<b>${escapeHtml(this.lichessAccount.username)}</b>`,
+                    ratings:
+                      this.lichessAccount.ratings &&
+                      Object.keys(this.lichessAccount.ratings).length > 0
+                        ? ` · ${Object.entries(this.lichessAccount.ratings)
+                            .map(([key, value]) => `${escapeHtml(key)} ${value}`)
+                            .join(" · ")}`
+                        : "",
+                  })}</div>`
                 : ""
             }
-            <p class="hint">通过 Lichess Board API 在排位/休闲/自由模式中附着进行中的 Lichess 对局或与电脑开始对局（走子、认输、和棋与状态流同步）；生涯排位按等级分自动匹配 Lichess AI 等级并计入等级分与统计，休闲对局计入最近对局统计；谜题作为设置前的独立页面提供每日/随机谜题。Token 无效或未验证时功能保持禁用。</p>
+            <p class="hint">${t("settings.lichessHint")}</p>
           </section>
         </main>
       </div>
@@ -2433,29 +2658,29 @@ export class App {
       <div class="engine-row ${engine.available ? "" : "unavailable"}">
         <div class="engine-main">
           <strong>${escapeHtml(engine.name)}</strong>
-          <span class="badge">${engine.kind === "builtin" ? "内置" : "UCI"}</span>
+          <span class="badge">${engine.kind === "builtin" ? t("common.builtin") : t("common.uci")}</span>
           <span class="availability ${engine.available ? "ok" : "bad"}">${
-            engine.available ? "可用" : "不可用"
+            engine.available ? t("settings.available") : t("settings.unavailable")
           }</span>
         </div>
         <div class="engine-sub">
-          <span>参考等级分 <b>${engine.rating}</b></span>
+          <span>${t("settings.referenceRating", { rating: `<b>${engine.rating}</b>` })}</span>
           ${
             isCustom
               ? `<input type="number" class="mini-input" min="100" max="4000" step="10" value="${engine.rating}" data-engine-rating="${escapeHtml(engine.id)}" />
-                 <button type="button" class="small" data-app-action="engine-save" data-engine-id="${escapeHtml(engine.id)}">保存</button>`
+                 <button type="button" class="small" data-app-action="engine-save" data-engine-id="${escapeHtml(engine.id)}">${t("common.save")}</button>`
               : ""
           }
           ${
             canMeasure || (engine.kind === "uci" && !engine.builtin_default)
               ? `<button type="button" class="small" data-app-action="engine-measure" data-engine-id="${escapeHtml(
                   engine.id,
-                )}" ${measureDisabled ? "disabled" : ""}>${measuring ? "校准中…" : "对战校准并保存"}</button>`
+                )}" ${measureDisabled ? "disabled" : ""}>${measuring ? t("settings.calibrating") : t("settings.calibrateSave")}</button>`
               : ""
           }
           ${
             isCustom
-              ? `<button type="button" class="small danger" data-app-action="engine-remove" data-engine-id="${escapeHtml(engine.id)}">删除</button>`
+              ? `<button type="button" class="small danger" data-app-action="engine-remove" data-engine-id="${escapeHtml(engine.id)}">${t("common.delete")}</button>`
               : ""
           }
         </div>
@@ -2472,15 +2697,15 @@ export class App {
     const path = pathEl.value.trim();
     const rating = Number(ratingEl.value || 1500);
     if (!name || !path) {
-      this.toast("请填写引擎名称和可执行文件路径", "error");
+      this.toast(t("toast.engineNamePathRequired"), "error");
       return;
     }
     try {
       await chessProfile({ op: "add_engine", name, path, rating });
       await this.refreshOptions(false);
-      this.toast(`已添加引擎：${name}`, "info");
+      this.toast(t("toast.engineAdded", { name }), "info");
     } catch (error) {
-      this.toast(`添加引擎失败：${(error as Error).message}`, "error");
+      this.toast(t("toast.engineAddFailed", { error: (error as Error).message }), "error");
     }
   }
 
@@ -2491,15 +2716,15 @@ export class App {
     if (!input) return;
     const rating = Number(input.value);
     if (!Number.isFinite(rating)) {
-      this.toast("等级分必须是数字", "error");
+      this.toast(t("toast.ratingNumber"), "error");
       return;
     }
     try {
       await chessProfile({ op: "update_engine", id: engineId, rating });
       await this.refreshOptions(false);
-      this.toast("参考等级分已更新", "info");
+      this.toast(t("toast.ratingUpdated"), "info");
     } catch (error) {
-      this.toast(`更新失败：${(error as Error).message}`, "error");
+      this.toast(t("toast.engineUpdateFailed", { error: (error as Error).message }), "error");
     }
   }
 
@@ -2516,24 +2741,27 @@ export class App {
       const measurement = response.measurement;
       if (measurement) {
         if (measurement.method === "builtin") {
-          this.toast(`内置引擎参考等级分 ${measurement.rating}`, "info");
+          this.toast(t("toast.builtinRating", { rating: measurement.rating }), "info");
         } else {
           const games = measurement.games ?? 0;
           const record =
             games > 0
-              ? `（${games} 局：${measurement.wins ?? 0} 胜 ${measurement.draws ?? 0} 和 ${
-                  measurement.losses ?? 0
-                } 负）`
+              ? t("toast.measureRecord", {
+                  games,
+                  wins: measurement.wins ?? 0,
+                  draws: measurement.draws ?? 0,
+                  losses: measurement.losses ?? 0,
+                })
               : "";
           this.toast(
-            `对战校准完成：等级分 ${measurement.rating}${record}，已保存`,
+            t("toast.measureDone", { rating: measurement.rating, record }),
             "info",
           );
         }
       }
       await this.refreshOptions(false);
     } catch (error) {
-      this.toast(`测定失败：${(error as Error).message}`, "error");
+      this.toast(t("toast.measureFailed", { error: (error as Error).message }), "error");
       await this.refreshOptions(false).catch(() => undefined);
     } finally {
       this.measureBusy = null;
@@ -2542,13 +2770,13 @@ export class App {
   }
 
   private async removeEngine(engineId: string): Promise<void> {
-    if (!window.confirm("确定要删除这个自定义引擎吗？")) return;
+    if (!window.confirm(t("dialogs.removeEngine"))) return;
     try {
       await chessProfile({ op: "remove_engine", id: engineId });
       await this.refreshOptions(false);
-      this.toast("已删除自定义引擎", "info");
+      this.toast(t("toast.engineRemoved"), "info");
     } catch (error) {
-      this.toast(`删除失败：${(error as Error).message}`, "error");
+      this.toast(t("toast.deleteFailed", { error: (error as Error).message }), "error");
     }
   }
 
@@ -2557,9 +2785,9 @@ export class App {
       await chessProfile({ op: "reset_career" });
       this.casualTouched = false;
       await this.refreshOptions(false);
-      this.toast("生涯数据已重置", "info");
+      this.toast(t("toast.careerReset"), "info");
     } catch (error) {
-      this.toast(`重置失败：${(error as Error).message}`, "error");
+      this.toast(t("toast.resetFailed", { error: (error as Error).message }), "error");
     }
   }
 
@@ -2572,9 +2800,9 @@ export class App {
       }
       if (this.screen === "select") this.renderSelect();
       else if (this.screen === "lichess-puzzles") this.renderLichessPuzzles();
-      this.toast("谜题统计已重置", "info");
+      this.toast(t("toast.puzzleStatsReset"), "info");
     } catch (error) {
-      this.toast(`重置失败：${(error as Error).message}`, "error");
+      this.toast(t("toast.resetFailed", { error: (error as Error).message }), "error");
     }
   }
 
@@ -2621,16 +2849,18 @@ export class App {
       const response = await chessProfile({ op: "install_stockfish" });
       const ok = response.ok !== false && response.stockfish?.available;
       if (ok) {
-        this.toast("Stockfish 19 已就绪", "info");
+        this.toast(t("toast.stockfishReady"), "info");
       } else {
         this.toast(
-          `安装失败：${response.message ?? "请检查网络或手动配置引擎路径"}`,
+          t("toast.installFailed", {
+            error: response.message ?? t("toast.installDefaultError"),
+          }),
           "error",
         );
       }
       await this.refreshOptions(false);
     } catch (error) {
-      this.toast(`安装失败：${(error as Error).message}`, "error");
+      this.toast(t("toast.installFailed", { error: (error as Error).message }), "error");
       await this.refreshOptions(false).catch(() => undefined);
     } finally {
       this.installBusy = false;
@@ -2683,21 +2913,24 @@ export class App {
     const input = this.root.querySelector<HTMLInputElement>("#settings-lichess-token");
     const token = input?.value.trim() ?? "";
     if (!token) {
-      this.toast("请输入 Lichess API Token", "error");
+      this.toast(t("toast.tokenMissing"), "error");
       return;
     }
     this.lichessToken = token;
     await this.refreshLichessStatus(token);
     if (this.lichessValid) {
-      this.toast("Lichess API Token 已验证并保存", "info");
+      this.toast(t("toast.tokenSaved"), "info");
     } else {
-      this.toast(`验证失败：${this.lichessError || "Token 无效"}`, "error");
+      this.toast(
+        t("toast.tokenSaveFailed", { error: this.lichessError || t("settings.tokenInvalid") }),
+        "error",
+      );
     }
   }
 
   private async clearLichessToken(): Promise<void> {
     await this.refreshLichessStatus("");
-    this.toast("已清除 Lichess API Token", "info");
+    this.toast(t("toast.tokenCleared"), "info");
   }
 
   private async openLichessPuzzles(): Promise<void> {
@@ -2715,14 +2948,14 @@ export class App {
         <div class="page-brand">
           <span class="brand-mark small-mark">🧩</span>
           <div>
-            <h2>Lichess 谜题</h2>
-            <div class="subtitle">独立谜题页面 · 按难度匹配练习</div>
+            <h2>${t("select.puzzleTitle")}</h2>
+            <div class="subtitle">${t("puzzles.subtitle")}</div>
           </div>
         </div>
         <div class="header-actions">
-          <button type="button" class="secondary small" data-app-action="open-settings">设置</button>
-          <button type="button" class="secondary small" data-app-action="back-select">返回国际象棋</button>
-          <button type="button" class="secondary small" data-app-action="back-title">返回标题界面</button>
+          <button type="button" class="secondary small" data-app-action="open-settings">${t("select.settingsTitle")}</button>
+          <button type="button" class="secondary small" data-app-action="back-select">${t("puzzles.backChess")}</button>
+          <button type="button" class="secondary small" data-app-action="back-title">${t("common.backTitle")}</button>
         </div>
       </header>
     `;
@@ -2750,7 +2983,7 @@ export class App {
         this.lichessSelectedGameId = this.lichessGames[0].id;
       }
     } catch (error) {
-      this.toast(`读取 Lichess 对局失败：${(error as Error).message}`, "error");
+      this.toast(t("toast.lichessGamesFailed", { error: (error as Error).message }), "error");
     } finally {
       this.lichessGamesBusy = false;
       if (this.screen === "setup") this.renderSetup();
@@ -2760,16 +2993,26 @@ export class App {
   private puzzleDifficultyOptions(): CSelectOption[] {
     const accountRating = this.lichessAccount?.ratings?.puzzle;
     const recommendedLabel = accountRating
-      ? `按账号等级推荐（${accountRating}）`
-      : "按账号等级推荐";
+      ? t("puzzles.difficultyOptions.recommendedWithRating", {
+          rating: accountRating,
+        })
+      : t("puzzles.difficultyOptions.recommended");
     return [
       {
         value: "recommended",
         label: recommendedLabel,
-        short: accountRating ? `账号推荐 ${accountRating}` : "账号推荐",
+        short: accountRating
+          ? t("puzzles.difficultyOptions.recommendedShortWithRating", {
+              rating: accountRating,
+            })
+          : t("puzzles.difficultyOptions.recommendedShort"),
       },
-      ...PUZZLE_DIFFICULTY_PRESETS,
-      { value: "custom", label: "自定义等级分", short: "自定义" },
+      ...puzzleDifficultyPresets(),
+      {
+        value: "custom",
+        label: t("puzzles.difficultyOptions.custom"),
+        short: t("common.custom"),
+      },
     ];
   }
 
@@ -2779,9 +3022,9 @@ export class App {
       return `
         <section class="panel">
           <div class="panel-head">
-            <h2>谜题统计</h2>
+            <h2>${t("puzzles.stats.title")}</h2>
           </div>
-          <div class="muted small">正在读取谜题统计…</div>
+          <div class="muted small">${t("puzzles.stats.loading")}</div>
         </section>
       `;
     }
@@ -2789,54 +3032,64 @@ export class App {
     return `
       <section class="panel puzzle-stats-panel">
         <div class="panel-head">
-          <h2>谜题统计</h2>
+          <h2>${t("puzzles.stats.title")}</h2>
           <div class="panel-head-actions">
-            <span class="muted small">本地累计数据</span>
+            <span class="muted small">${t("puzzles.stats.local")}</span>
             <button
               type="button"
               class="link-btn${this.puzzleStatsResetArmed ? " confirm" : ""}"
               data-app-action="reset-puzzle-stats"
-            >${this.puzzleStatsResetArmed ? "再次点击确认重置" : "重置谜题统计"}</button>
+            >${this.puzzleStatsResetArmed ? t("puzzles.stats.resetArmed") : t("puzzles.stats.reset")}</button>
           </div>
         </div>
         <div class="puzzle-stats-grid">
           <div class="puzzle-stat-card">
-            <span>成功着法总数</span>
+            <span>${t("puzzles.stats.successfulMoves")}</span>
             <b>${stats.successful_moves}</b>
           </div>
           <div class="puzzle-stat-card">
-            <span>失败着法总数</span>
+            <span>${t("puzzles.stats.failedMoves")}</span>
             <b>${stats.failed_moves}</b>
           </div>
           <div class="puzzle-stat-card wide">
-            <span>完成题数</span>
+            <span>${t("puzzles.stats.completed")}</span>
             <b>${stats.completed_count}</b>
-            <em>平均难度（等级分）：${avg(stats.completed_avg_rating)}</em>
+            <em>${t("puzzles.stats.avgRating", {
+              rating: avg(stats.completed_avg_rating),
+            })}</em>
           </div>
           <div class="puzzle-stat-card wide">
-            <span>成功解答数（未查看答案）</span>
+            <span>${t("puzzles.stats.solvedWithoutAnswer")}</span>
             <b>${stats.solved_without_answer_count}</b>
-            <em>平均难度（等级分）：${avg(stats.solved_without_answer_avg_rating)}</em>
+            <em>${t("puzzles.stats.avgRating", {
+              rating: avg(stats.solved_without_answer_avg_rating),
+            })}</em>
           </div>
           <div class="puzzle-stat-card wide">
-            <span>没用提示</span>
+            <span>${t("puzzles.stats.noHint")}</span>
             <b>${stats.no_hint_count}</b>
-            <em>平均难度（等级分）：${avg(stats.no_hint_avg_rating)}</em>
+            <em>${t("puzzles.stats.avgRating", {
+              rating: avg(stats.no_hint_avg_rating),
+            })}</em>
           </div>
           <div class="puzzle-stat-card wide">
-            <span>没有错着</span>
+            <span>${t("puzzles.stats.noWrong")}</span>
             <b>${stats.no_wrong_count}</b>
-            <em>平均难度（等级分）：${avg(stats.no_wrong_avg_rating)}</em>
+            <em>${t("puzzles.stats.avgRating", {
+              rating: avg(stats.no_wrong_avg_rating),
+            })}</em>
           </div>
           <div class="puzzle-stat-card wide">
-            <span>完美解答（不使用提示，没有错着）</span>
+            <span>${t("puzzles.stats.perfect")}</span>
             <b>${stats.perfect_count}</b>
-            <em>平均难度（等级分）：${avg(stats.perfect_avg_rating)}</em>
+            <em>${t("puzzles.stats.avgRating", {
+              rating: avg(stats.perfect_avg_rating),
+            })}</em>
           </div>
           <div class="puzzle-stat-card wide">
-            <span>使用提示次数 / 查看答案次数 / 跳过次数</span>
+            <span>${t("puzzles.stats.activity")}</span>
             <b>${stats.hints_used} / ${stats.answers_viewed} / ${stats.skipped_count}</b>
-            <em>跳过：未完成题目就加载下一题</em>
+            <em>${t("puzzles.stats.skipHint")}</em>
           </div>
         </div>
       </section>
@@ -2846,12 +3099,12 @@ export class App {
   private renderLichessPuzzles(): void {
     const puzzle = this.lichessPuzzle;
     const busy = this.lichessPuzzleBusy || !this.lichessValid;
-    let body = `<div class="muted">选择难度后点击“获取谜题”开始练习。</div>`;
+    let body = `<div class="muted">${t("puzzles.emptyHint")}</div>`;
     if (!this.lichessValid) {
       body = `
         <div class="notice warning">
-          <div>Lichess 谜题需要通过 Lichess API 验证的有效 Token；请先在设置中配置并保存 Token。</div>
-          <button type="button" class="small" data-app-action="open-settings">前往设置</button>
+          <div>${t("puzzles.tokenRequired")}</div>
+          <button type="button" class="small" data-app-action="open-settings">${t("puzzles.goSettings")}</button>
         </div>
       `;
     } else if (puzzle) {
@@ -2859,48 +3112,70 @@ export class App {
         puzzle.themes.length > 0
           ? puzzle.themes.map((theme) => escapeHtml(theme)).join(" · ")
           : "—";
-      const checkText = puzzle.check ? " · 将军!" : "";
+      const checkText = puzzle.check ? t("puzzles.checkSuffix") : "";
       const hint = this.lichessPuzzleHint;
       const hintBusy = this.lichessPuzzleHintBusy || busy;
-      const pieceName =
-        hint?.piece
-          ? PIECE_NAMES[hint.piece.toUpperCase()] ?? hint.piece
-          : "";
+      const hintedPiece = hint?.piece ? pieceName(hint.piece) : "";
       const hintColor = hint?.color ? sideLabel(hint.color) : sideLabel(puzzle.turn);
       let hintText = "";
       if (hint && hint.stage === "piece" && hint.from) {
-        hintText = `提示：移动 ${escapeHtml(hintColor)}${escapeHtml(pieceName)}（${escapeHtml(hint.from)}）`;
+        hintText = t("puzzles.hintPiece", {
+          color: escapeHtml(hintColor),
+          piece: escapeHtml(hintedPiece),
+          from: escapeHtml(hint.from),
+        });
       } else if (hint && hint.stage === "solution") {
         const line = (hint.line ?? []).map((item) => escapeHtml(item)).join(" ");
         const coordinates =
-          hint.from && hint.to ? `（${escapeHtml(hint.from)}→${escapeHtml(hint.to)}）` : "";
-        hintText = `解答：${line || escapeHtml(hint.san ?? "")}${coordinates}`;
+          hint.from && hint.to
+            ? t("puzzles.hintCoords", {
+                from: escapeHtml(hint.from),
+                to: escapeHtml(hint.to),
+              })
+            : "";
+        hintText = t("puzzles.hintSolution", {
+          line: line || escapeHtml(hint.san ?? ""),
+          coordinates,
+        });
       }
       const hintButtons = puzzle.solved
         ? ""
         : !hint
           ? `<button type="button" class="secondary small" data-app-action="lichess-puzzle-hint" ${
               hintBusy ? "disabled" : ""
-            }>${this.lichessPuzzleHintBusy ? "提示中…" : "提示"}</button>`
+            }>${this.lichessPuzzleHintBusy ? t("puzzles.hintBusy") : t("puzzles.hint")}</button>`
           : hint.stage === "piece"
             ? `<button type="button" class="primary small" data-app-action="lichess-puzzle-solution" ${
                 hintBusy ? "disabled" : ""
-              }>${this.lichessPuzzleHintBusy ? "载入解答中…" : "查看解答"}</button>`
+              }>${this.lichessPuzzleHintBusy ? t("puzzles.solutionBusy") : t("puzzles.viewSolution")}</button>`
             : "";
       body = `
         <div class="lichess-puzzle-meta">
-          <span class="badge accent">谜题 ${escapeHtml(puzzle.id)}</span>
-          <span class="muted small">难度 ${puzzle.rating ?? "—"}${
-            puzzle.plays ? ` · 已有 ${puzzle.plays} 次尝试` : ""
-          }</span>
-          <span class="badge">${puzzle.solved ? "已完成" : `进度 ${puzzle.index}/${puzzle.solution_length}`}</span>
+          <span class="badge accent">${t("puzzles.puzzleId", {
+            id: escapeHtml(puzzle.id),
+          })}</span>
+          <span class="muted small">${t("puzzles.difficultyMeta", {
+            rating: puzzle.rating ?? "—",
+            attempts: puzzle.plays
+              ? t("puzzles.attempts", { count: puzzle.plays })
+              : "",
+          })}</span>
+          <span class="badge">${puzzle.solved
+            ? t("puzzles.completed")
+            : t("puzzles.progress", {
+                index: puzzle.index,
+                total: puzzle.solution_length,
+              })}</span>
         </div>
         <div id="lichess-puzzle-board" class="board lichess-board"></div>
         <div class="status-row">
           <div class="game-status">${
             puzzle.solved
-              ? "谜题已完成！点击“下一题”继续"
-              : `你的回合（${escapeHtml(sideLabel(puzzle.turn))}）${checkText} · 在棋盘上走出答案`
+              ? t("puzzles.solvedStatus")
+              : t("puzzles.yourTurn", {
+                  side: escapeHtml(sideLabel(puzzle.turn)),
+                  check: checkText,
+                })
           }</div>
           <div class="status-actions">${hintButtons}</div>
         </div>
@@ -2916,15 +3191,19 @@ export class App {
               )}</div>`
             : ""
         }
-        ${puzzle.wrong ? `<div class="muted small">提示：${escapeHtml(themes)}</div>` : ""}
-        <div class="muted small">主题：${themes}</div>
+        ${puzzle.wrong
+          ? `<div class="muted small">${t("puzzles.wrongHint", {
+              themes: escapeHtml(themes),
+            })}</div>`
+          : ""}
+        <div class="muted small">${t("puzzles.themes", { themes })}</div>
       `;
     }
     const customRatingHtml =
       this.lichessPuzzleDifficulty === "custom"
         ? `
           <div class="field compact puzzle-custom-rating-field">
-            <label for="puzzle-custom-rating">自定义目标等级分</label>
+            <label for="puzzle-custom-rating">${t("puzzles.customRating")}</label>
             <input
               id="puzzle-custom-rating"
               type="number"
@@ -2933,27 +3212,27 @@ export class App {
               step="10"
               value="${Number.isFinite(this.lichessPuzzleCustomRating) ? this.lichessPuzzleCustomRating : 1500}"
             />
-            <div class="muted small">Lichess 仅提供预设难度档位，自定义等级分会按账号谜题等级分换算到最接近的档位。</div>
+            <div class="muted small">${t("puzzles.customRatingHint")}</div>
           </div>
         `
         : "";
     const actionLabel = this.lichessPuzzleBusy
-      ? "加载中…"
+      ? t("puzzles.loading")
       : puzzle
-        ? "下一题"
-        : "获取谜题";
+        ? t("puzzles.next")
+        : t("puzzles.fetch");
     this.screenRoot.innerHTML = `
       <div class="page-shell">
         ${this.lichessPuzzleHeader()}
         <main class="settings-page">
           <section class="panel">
             <div class="panel-head">
-              <h2>谜题</h2>
-              <span class="muted small">按难度匹配的 Lichess 谜题</span>
+              <h2>${t("puzzles.sectionTitle")}</h2>
+              <span class="muted small">${t("puzzles.sectionSubtitle")}</span>
             </div>
             <div class="puzzle-toolbar">
               <div class="field compact puzzle-difficulty-field">
-                <label>难度</label>
+                <label>${t("puzzles.difficulty")}</label>
                 ${cselectHtml(
                   "puzzle-difficulty",
                   this.lichessPuzzleDifficulty,
@@ -3009,7 +3288,7 @@ export class App {
   private async loadLichessPuzzle(): Promise<void> {
     if (this.lichessPuzzleBusy) return;
     if (!this.lichessValid) {
-      this.toast("请先在设置中配置并验证有效的 Lichess API Token", "warning");
+      this.toast(t("toast.tokenRequired"), "warning");
       return;
     }
     // Explicit user-initiated load: drop the previous puzzle view right away
@@ -3042,13 +3321,13 @@ export class App {
         if (this.boardSoundEnabled) playBoardSound("start", true);
         if (this.moveAnnounceEnabled) {
           announceBoardMove(
-            `加载谜题，${sideLabel(this.lichessPuzzle.turn)}行棋`,
+            t("audio.puzzleLoaded", { side: sideLabel(this.lichessPuzzle.turn) }),
             true,
           );
         }
       }
     } catch (error) {
-      this.toast(`加载 Lichess 谜题失败：${(error as Error).message}`, "error");
+      this.toast(t("toast.puzzleLoadFailed", { error: (error as Error).message }), "error");
     } finally {
       this.lichessPuzzleBusy = false;
       if (this.screen === "lichess-puzzles") this.renderLichessPuzzles();
@@ -3104,14 +3383,16 @@ export class App {
                 })
               : "";
             announceBoardMove(
-              moveText ? `回答正确，${moveText}` : "回答正确",
+              moveText
+                ? t("audio.puzzleCorrectMove", { move: moveText })
+                : t("audio.puzzleCorrect"),
               true,
             );
           }
         }
       }
     } catch (error) {
-      this.toast(`提交谜题着法失败：${(error as Error).message}`, "error");
+      this.toast(t("toast.puzzleMoveFailed", { error: (error as Error).message }), "error");
     } finally {
       this.lichessPuzzleBusy = false;
       if (this.screen === "lichess-puzzles") this.renderLichessPuzzles();
@@ -3137,7 +3418,7 @@ export class App {
         this.lichessPuzzleHint = result.hint as LichessPuzzleHint;
       }
     } catch (error) {
-      this.toast(`获取谜题提示失败：${(error as Error).message}`, "error");
+      this.toast(t("toast.puzzleHintFailed", { error: (error as Error).message }), "error");
     } finally {
       this.lichessPuzzleHintBusy = false;
       if (this.screen === "lichess-puzzles") this.renderLichessPuzzles();

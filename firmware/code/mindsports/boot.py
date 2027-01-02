@@ -20,6 +20,7 @@ from typing import Any
 from . import browser
 from .events import emit
 from .net import allocate_port, backend_healthy
+from .proc import silent_subprocess_kwargs
 from .paths import (
     code_dir,
     ensure_runtime_dir,
@@ -119,6 +120,7 @@ def run_boot(args: argparse.Namespace) -> int:
             stdout=backend_log,
             stderr=backend_log,
             env=_layer_env(),
+            **silent_subprocess_kwargs(),
         )
         children["backend"] = backend_proc
         emit("component_started", component="backend", pid=backend_proc.pid)
@@ -231,6 +233,7 @@ def run_boot(args: argparse.Namespace) -> int:
             text=True,
             bufsize=1,
             env=_layer_env(),
+            **silent_subprocess_kwargs(),
         )
         children["frontend"] = frontend_proc
         emit("component_started", component="frontend", pid=frontend_proc.pid)

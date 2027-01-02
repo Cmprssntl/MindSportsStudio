@@ -1,5 +1,6 @@
 import "./style.css";
 import { App } from "./app";
+import { initI18n } from "./i18n";
 
 const appRoot = document.querySelector<HTMLDivElement>("#app");
 if (!appRoot) {
@@ -7,4 +8,4 @@ if (!appRoot) {
 }
 
 const app = new App(appRoot);
-void app.mount();
+void initI18n().then(() => app.mount());

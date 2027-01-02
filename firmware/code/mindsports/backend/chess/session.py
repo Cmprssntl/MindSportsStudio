@@ -60,6 +60,8 @@ from .engines import (
 )
 from .players import BuiltinEngine, BuiltinSpec
 from ..settings import load_settings, update_settings
+from ...i18n import tr
+from ...proc import silent_subprocess_kwargs
 from . import lichess
 
 START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
@@ -305,7 +307,7 @@ class EngineRecord:
     name: str
     kind: str = "uci"  # uci | builtin
     path: str = ""
-    builtin: str = "minimax"  # random | greedy | minimax when kind == builtin
+    builtin: str = "minimax"  # minimax when kind == builtin
     rating: int = DEFAULT_PLAYER_RATING
     strength: dict[str, Any] = field(default_factory=lambda: Strength().to_dict())
     created_at: int = field(default_factory=now_ms)
@@ -463,22 +465,25 @@ class ProfileStore:
                 rating=3190,
                 strength=Strength(skill_level=20).to_dict(),
             )
-        for builtin, name, rating in (
-            ("random", "Random", 400),
-            ("greedy", "Greedy", 800),
-            ("minimax", "Minimax", 1200),
-        ):
-            engine_id = f"builtin:{builtin}"
-            if engine_id not in self.engines:
-                self.engines[engine_id] = EngineRecord(
-                    id=engine_id,
-                    name=name,
-                    kind="builtin",
-                    builtin=builtin,
-                    rating=rating,
-                )
+        # Remove obsolete weak built-ins from profiles created by older builds.
+        removed = [
+            engine_id
+            for engine_id, record in self.engines.items()
+            if engine_id in {"builtin:random", "builtin:greedy"}
+            or (record.kind == "builtin" and record.builtin in {"random", "greedy"})
+        ]
+        for engine_id in removed:
+            self.engines.pop(engine_id, None)
+        if "builtin:minimax" not in self.engines:
+            self.engines["builtin:minimax"] = EngineRecord(
+                id="builtin:minimax",
+                name="Minimax",
+                kind="builtin",
+                builtin="minimax",
+                rating=1200,
+            )
         # Do not crash when data dir is read-only; persistence is best-effort.
-        save = False
+        save = bool(removed)
         if not self.path.exists():
             save = True
         if save:
@@ -2442,6 +2447,7 @@ class ChessSession:
                 stderr=subprocess.DEVNULL,
                 text=True,
                 bufsize=1,
+                **silent_subprocess_kwargs(),
             )
             assert proc.stdin is not None and proc.stdout is not None
             proc.stdin.write(
@@ -2718,7 +2724,7 @@ class ChessSession:
 
 class ChessGame:
     id = "chess"
-    title = "国际象棋"
+    title = tr("chessTitle")
 
     def __init__(self, store: ProfileStore | None = None) -> None:
         self.store = store or ProfileStore()
@@ -2781,7 +2787,7 @@ class ChessGame:
                 return {
                     "session_id": session.session_id,
                     "career_mode": snap.get("career_mode"),
-                    "opponent_name": opponent.get("name", "引擎"),
+                    "opponent_name": opponent.get("name", tr("engine")),
                     "opponent_id": opponent.get("id", ""),
                     "player_color": snap.get("player_color"),
                     "moves": len(snap.get("moves") or []),
@@ -2928,7 +2934,7 @@ class ChessGame:
             raise ValueError("UCI engine binary not found")
         anchor_binary = find_engine_binary(None)
         if anchor_binary is None:
-            raise ValueError("校准对局需要可用的 Stockfish 作为基准引擎")
+            raise ValueError(tr("calibrateNeedsStockfish"))
         result = calibrate_engine_rating(
             binary,
             anchor_binary=anchor_binary,
@@ -2985,7 +2991,7 @@ class ChessGame:
     def _lichess_validate(self, token: str, *, force: bool = False) -> tuple[lichess.LichessClient, dict[str, Any]]:
         token = str(token or "").strip()
         if not token:
-            raise ValueError("请先在设置中配置 Lichess API Token")
+            raise ValueError(tr("lichessTokenConfigure"))
         now = time.monotonic()
         cache = self._lichess_auth_cache
         if (
@@ -3359,7 +3365,7 @@ class ChessGame:
             return {
                 "ok": True,
                 "puzzle": self._lichess_puzzle_snapshot(
-                    message="谜题已完成！点击“下一题”继续",
+                    message=tr("puzzleCompleteNext"),
                 ),
                 "stats": self.store.puzzle_stats_view(),
             }
@@ -3376,7 +3382,7 @@ class ChessGame:
                 "ok": True,
                 "puzzle": self._lichess_puzzle_snapshot(
                     wrong=True,
-                    message="这一步与谜题解法不符，请再试一次。",
+                    message=tr("puzzleWrongMove"),
                 ),
                 "stats": self.store.puzzle_stats_view(),
             }
@@ -3429,7 +3435,7 @@ class ChessGame:
         return {
             "ok": True,
             "puzzle": self._lichess_puzzle_snapshot(
-                message="谜题已完成！" if solved else "",
+                message=tr("puzzleComplete") if solved else "",
             ),
             "stats": self.store.puzzle_stats_view(),
         }

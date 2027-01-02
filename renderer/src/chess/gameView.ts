@@ -1,7 +1,7 @@
 import { sendAction } from "../api";
 import { announceBoardMove, playBoardSound } from "../audio";
 import {
-  ANNOTATION_LABELS,
+  annotationLabel,
   escapeHtml,
   formatClock,
   formatCp,
@@ -9,9 +9,10 @@ import {
   reasonLabel,
   sideLabel,
   spokenMoveAnnouncement,
-  TIME_CATEGORY_LABELS,
+  timeCategoryLabel,
   type SideColor,
 } from "../format";
+import { t } from "../i18n";
 import type {
   ChessOptions,
   ChessSnapshot,
@@ -262,7 +263,10 @@ export class ChessGameView {
       } | null;
       if (payload && payload.session_id === this.session.session_id) {
         this.toast(
-          `思考时间提醒：本步已用 ${Math.floor(payload.seconds ?? 0)} 秒（阈值 ${payload.limit ?? 0} 秒）`,
+          t("game.reminder", {
+            seconds: Math.floor(payload.seconds ?? 0),
+            limit: payload.limit ?? 0,
+          }),
           "warning",
         );
       }
@@ -279,20 +283,20 @@ export class ChessGameView {
         <header class="game-topbar">
           <div class="game-topbar-left">
             <span class="game-title-mark">♞</span>
-            <span class="game-title-text">国际象棋</span>
+            <span class="game-title-text">${t("catalog.chess")}</span>
             <span id="game-mode-badge" class="badge accent"></span>
           </div>
           <div class="game-topbar-actions">
-            <button type="button" class="secondary small" data-action="switch-mode">切换模式</button>
-            <button type="button" class="secondary small" data-action="back-title">返回标题界面</button>
-            <button type="button" class="secondary small" id="sidebar-toggle">折叠侧栏</button>
+            <button type="button" class="secondary small" data-action="switch-mode">${t("game.switchMode")}</button>
+            <button type="button" class="secondary small" data-action="back-title">${t("common.backTitle")}</button>
+            <button type="button" class="secondary small" id="sidebar-toggle">${t("game.sidebarCollapse")}</button>
           </div>
         </header>
         <main class="game-layout" id="game-layout">
           <section class="board-area">
             <div id="player-top" class="player-strip hidden"></div>
             <div class="board-with-eval">
-              <div id="eval-bar" class="eval-bar" title="局面评估（白方视角）">
+              <div id="eval-bar" class="eval-bar" title="${t("game.evalTitleInitial")}">
                 <div id="eval-white" class="eval-white"></div>
               </div>
               <div class="board-stage">
@@ -303,7 +307,7 @@ export class ChessGameView {
             <div id="player-bottom" class="player-strip hidden"></div>
             <div class="status-row">
               <div id="game-status" class="game-status"></div>
-              <span id="thinking-badge" class="thinking-badge hidden">引擎思考中…</span>
+              <span id="thinking-badge" class="thinking-badge hidden">${t("game.thinkingBadge")}</span>
             </div>
             <div id="result-banner" class="result-banner hidden"></div>
           </section>
@@ -319,13 +323,13 @@ export class ChessGameView {
         <div id="pgn-modal" class="modal hidden">
           <div class="modal-card">
             <div class="modal-head">
-              <h2>PGN 棋谱</h2>
-              <button id="pgn-close" class="secondary small" type="button">关闭</button>
+              <h2>${t("game.pgnTitle")}</h2>
+              <button id="pgn-close" class="secondary small" type="button">${t("common.close")}</button>
             </div>
             <textarea id="pgn-text" class="pgn-text" readonly rows="12"></textarea>
             <div class="button-row">
-              <button id="pgn-copy" type="button">复制</button>
-              <button id="pgn-download" class="secondary" type="button">下载 .pgn</button>
+              <button id="pgn-copy" type="button">${t("game.copy")}</button>
+              <button id="pgn-download" class="secondary" type="button">${t("game.downloadPgn")}</button>
             </div>
           </div>
         </div>
@@ -489,7 +493,9 @@ export class ChessGameView {
 
   private applySidebarState(): void {
     this.layoutEl.classList.toggle("sidebar-collapsed", this.sidebarCollapsed);
-    this.sidebarToggleEl.textContent = this.sidebarCollapsed ? "展开侧栏" : "折叠侧栏";
+    this.sidebarToggleEl.textContent = this.sidebarCollapsed
+      ? t("game.sidebarExpand")
+      : t("game.sidebarCollapse");
   }
 
   private async applyCalibration(color: SideColor): Promise<void> {
@@ -512,7 +518,7 @@ export class ChessGameView {
     const timeLimit = read("time_limit");
     if (timeLimit !== null) strength.time_limit = Number(timeLimit);
     const ok = await this.performAction({ type: "set_strength", strength });
-    if (ok) this.toast("引擎棋力参数已更新", "info");
+    if (ok) this.toast(t("toast.calibrationUpdated"), "info");
   }
 
   private handleReplayControl(action: string): void {
@@ -585,7 +591,9 @@ export class ChessGameView {
             : "move";
       playBoardSound(sound, this.boardSoundEnabled);
       announceBoardMove(
-        newMoves.map((move) => moveAnnouncement(move)).join("，"),
+        newMoves
+          .map((move) => moveAnnouncement(move))
+          .join(t("game.moveJoin")),
         this.moveAnnounceEnabled,
       );
     } else if (view.state.game_over && !wasOver && !allowReset) {
@@ -835,15 +843,16 @@ export class ChessGameView {
       const ok = await this.performAction({ type: "offer_draw" });
       if (ok && this.session && !this.session.state.game_over) {
         if (this.session.state.external) {
-          this.toast("已向 Lichess 对手发出和棋请求", "info");
+          this.toast(t("toast.drawOffered"), "info");
         } else {
-          this.toast("对手拒绝了和棋请求", "warning");
+          this.toast(t("toast.drawDeclined"), "warning");
         }
       }
     } else if (tool === "resign") {
       const resignColor = this.resolveResignColor();
       if (!resignColor) return;
-      if (!window.confirm(`确定要让${sideLabel(resignColor)}认输吗？`)) return;
+      if (!window.confirm(t("dialogs.confirmResign", { side: sideLabel(resignColor) })))
+        return;
       await this.performAction({ type: "resign", color: resignColor });
     } else if (tool === "rematch") {
       if (state.external) {
@@ -858,7 +867,7 @@ export class ChessGameView {
         return;
       }
       const ok = await this.performAction({ type: "rematch" });
-      if (ok) this.toast("新对局已开始", "info");
+      if (ok) this.toast(t("toast.rematchStarted"), "info");
     }
   }
 
@@ -908,66 +917,71 @@ export class ChessGameView {
     const baseModeLabel =
       state.mode === "career"
         ? state.career_mode === "ranked"
-          ? "生涯 · 排位"
-          : "生涯 · 休闲"
-        : "自由模式（沙盒）";
+          ? t("game.mode.careerRanked")
+          : t("game.mode.careerCasual")
+        : t("game.mode.sandbox");
     const modeLabel = state.external
-      ? `${state.mode === "career" ? "生涯" : "自由模式"} · Lichess 外部对弈`
+      ? t("game.mode.external", {
+          mode: state.mode === "career" ? t("common.career") : t("common.freeMode"),
+        })
       : baseModeLabel;
     this.modeBadgeEl.textContent = modeLabel;
     const timeLabel =
       state.time_mode === "realtime"
         ? `${state.clock.minutes}+${state.clock.increment}`
-        : "不限时";
+        : t("common.unlimited");
     let detail = "";
     if (state.external) {
       const white = state.players.white;
       const black = state.players.black;
       detail = `
-        <div class="kv"><span>白方</span><b>${escapeHtml(white?.name ?? "白方")}${
-          white?.rating ? `（${white.rating}）` : ""
-        }</b></div>
-        <div class="kv"><span>黑方</span><b>${escapeHtml(black?.name ?? "黑方")}${
-          black?.rating ? `（${black.rating}）` : ""
-        }</b></div>
-        <div class="kv"><span>你的执子</span><b>${sideLabel(state.player_color)}</b></div>
-        <div class="kv"><span>Lichess 对局</span><b>${escapeHtml(
+        <div class="kv"><span>${t("format.sides.white")}</span><b>${escapeHtml(
+          white?.name ?? t("format.sides.white"),
+        )}${white?.rating ? `（${white.rating}）` : ""}</b></div>
+        <div class="kv"><span>${t("format.sides.black")}</span><b>${escapeHtml(
+          black?.name ?? t("format.sides.black"),
+        )}${black?.rating ? `（${black.rating}）` : ""}</b></div>
+        <div class="kv"><span>${t("game.info.yourColor")}</span><b>${sideLabel(state.player_color)}</b></div>
+        <div class="kv"><span>${t("game.info.lichessGame")}</span><b>${escapeHtml(
           state.external_game_id ?? "—",
         )}</b></div>
         ${
           state.mode === "career"
-            ? `<div class="kv"><span>当前等级分</span><b>${state.rating ?? state.career.rating}</b></div>`
+            ? `<div class="kv"><span>${t("common.currentRating")}</span><b>${state.rating ?? state.career.rating}</b></div>`
             : ""
         }
       `;
     } else if (state.mode === "career") {
-      const opponentColor =
-        state.engine_color ?? otherColor(state.player_color);
-      const opponentName = state.players[opponentColor]?.name ?? "引擎";
+      const opponentColor = state.engine_color ?? otherColor(state.player_color);
+      const opponentName = state.players[opponentColor]?.name ?? t("common.engine");
       detail = `
-        <div class="kv"><span>对手</span><b>${escapeHtml(opponentName)}</b></div>
-        <div class="kv"><span>执子</span><b>${sideLabel(state.player_color)}</b></div>
-        <div class="kv"><span>对手棋力</span><b>${
+        <div class="kv"><span>${t("game.info.opponent")}</span><b>${escapeHtml(opponentName)}</b></div>
+        <div class="kv"><span>${t("game.info.color")}</span><b>${sideLabel(state.player_color)}</b></div>
+        <div class="kv"><span>${t("game.info.opponentStrength")}</span><b>${
           state.career_mode === "ranked"
-            ? `随等级分（${state.opponent_rating ?? "—"}）`
-            : `参考等级分 ${state.opponent_rating ?? "—"}`
+            ? t("game.info.ratingFollows", { rating: state.opponent_rating ?? "—" })
+            : t("game.info.referenceRating", { rating: state.opponent_rating ?? "—" })
         }</b></div>
         ${
           state.mode === "career"
-            ? `<div class="kv"><span>当前等级分</span><b>${state.rating ?? state.career.rating}</b></div>`
+            ? `<div class="kv"><span>${t("common.currentRating")}</span><b>${state.rating ?? state.career.rating}</b></div>`
             : ""
         }
       `;
     } else {
       detail = `
-        <div class="kv"><span>白方</span><b>${escapeHtml(state.players.white?.name ?? "白方")}</b></div>
-        <div class="kv"><span>黑方</span><b>${escapeHtml(state.players.black?.name ?? "黑方")}</b></div>
+        <div class="kv"><span>${t("format.sides.white")}</span><b>${escapeHtml(
+          state.players.white?.name ?? t("format.sides.white"),
+        )}</b></div>
+        <div class="kv"><span>${t("format.sides.black")}</span><b>${escapeHtml(
+          state.players.black?.name ?? t("format.sides.black"),
+        )}</b></div>
       `;
     }
     this.basicPanelEl.innerHTML = `
-      <div class="panel-head"><h2>对局信息</h2><span class="badge accent">${modeLabel}</span></div>
+      <div class="panel-head"><h2>${t("game.info.title")}</h2><span class="badge accent">${modeLabel}</span></div>
       ${detail}
-      <div class="kv"><span>时间控制</span><b>${escapeHtml(timeLabel)}</b></div>
+      <div class="kv"><span>${t("game.info.timeControl")}</span><b>${escapeHtml(timeLabel)}</b></div>
     `;
   }
 
@@ -1006,37 +1020,37 @@ export class ChessGameView {
     const canPause = sandbox && !replaying && !state.game_over && !pending;
     const canRematch = sandbox || state.game_over;
     this.actionsPanelEl.innerHTML = `
-      <div class="panel-head"><h2>操作</h2></div>
+      <div class="panel-head"><h2>${t("game.actions.title")}</h2></div>
       <div class="action-grid">
         <button type="button" class="secondary" data-tool="undo" ${
           canUndo ? "" : "disabled"
-        }>悔棋</button>
+        }>${t("game.actions.undo")}</button>
         <button type="button" class="secondary" data-tool="draw" ${
           canDraw ? "" : "disabled"
-        }>请和</button>
+        }>${t("game.actions.draw")}</button>
         <button type="button" class="danger" data-tool="resign" ${
           canResign ? "" : "disabled"
-        }>认输</button>
+        }>${t("game.actions.resign")}</button>
         ${sandbox ? `<button type="button" class="secondary" data-tool="hint" ${
           canHint ? "" : "disabled"
-        }>提示</button>` : ""}
+        }>${t("game.actions.hint")}</button>` : ""}
         ${sandbox ? `<button type="button" class="secondary" data-tool="pause" ${
           canPause ? "" : "disabled"
-        }>${state.paused ? "继续" : "暂停"}</button>` : ""}
-        <button type="button" class="secondary" data-tool="flip">翻转棋盘</button>
+        }>${state.paused ? t("game.actions.resume") : t("game.actions.pause")}</button>` : ""}
+        <button type="button" class="secondary" data-tool="flip">${t("game.actions.flip")}</button>
         ${
           canRematch
             ? `<button type="button" class="primary action-wide" data-tool="rematch">${
-                external ? "返回对局设置" : "开始下一局"
+                external ? t("game.actions.backToSetup") : t("game.actions.rematch")
               }</button>`
             : ""
         }
       </div>
       ${
         external
-          ? `<div class="muted small panel-note">Lichess 外部对弈：走子与认输通过 Board API 提交，对手走子会自动同步；不支持本地悔棋/提示/暂停。</div>`
+          ? `<div class="muted small panel-note">${t("game.actions.externalNote")}</div>`
           : state.mode === "career" && !state.game_over
-            ? `<div class="muted small panel-note">生涯模式：对局结束后可开始下一局、查看引擎分析与回放评注。</div>`
+            ? `<div class="muted small panel-note">${t("game.actions.careerNote")}</div>`
             : ""
       }
     `;
@@ -1198,10 +1212,10 @@ export class ChessGameView {
     const moves = state.moves;
     if (moves.length === 0) return "";
     if (state.mode === "career" && !state.game_over) {
-      return `<div class="muted small">生涯模式对局结束后可查看回放评注。</div>`;
+      return `<div class="muted small">${t("game.analysis.careerLocked")}</div>`;
     }
     if (!this.showAnnotations) {
-      return `<div class="muted small">已隐藏着法标注（可勾选显示）。</div>`;
+      return `<div class="muted small">${t("game.analysis.annotationsHidden")}</div>`;
     }
     const replay = this.replayIndex();
     let move: MoveRecord | null = null;
@@ -1213,12 +1227,16 @@ export class ChessGameView {
     if (!move) return "";
     const ann = move.annotation;
     if (!ann) {
-      return `<div class="muted small">${escapeHtml(move.san)} · 等待引擎评估…</div>`;
+      return `<div class="muted small">${escapeHtml(
+        t("game.analysis.waitingEval", { san: move.san }),
+      )}</div>`;
     }
     if (!ann.symbol) {
-      return `<div class="annotation-current normal">${escapeHtml(move.san)} · 一般</div>`;
+      return `<div class="annotation-current normal">${escapeHtml(
+        t("game.analysis.normalMove", { san: move.san }),
+      )}</div>`;
     }
-    const label = ANNOTATION_LABELS[ann.category] ?? ann.category;
+    const label = annotationLabel(ann.category);
     const color = annotationColor(ann.category);
     const delta =
       ann.delta_cp !== null && Math.abs(ann.delta_cp) < 1000
@@ -1240,9 +1258,9 @@ export class ChessGameView {
     return entries
       .map(
         ([category, symbol]) =>
-          `<span class="legend-item" title="${ANNOTATION_LABELS[category] ?? category}"><i class="legend-dot" style="background:${annotationColor(
+          `<span class="legend-item" title="${annotationLabel(category)}"><i class="legend-dot" style="background:${annotationColor(
             category,
-          )}"></i>${symbol} ${ANNOTATION_LABELS[category] ?? category}</span>`,
+          )}"></i>${symbol} ${annotationLabel(category)}</span>`,
       )
       .join("");
   }
@@ -1261,11 +1279,16 @@ export class ChessGameView {
     let evalText = "—";
     let analysisHtml = "";
     if (replay !== null) {
-      analysisHtml = `<div class="muted small">回放模式 · 第 ${replay} / ${state.moves.length} 步（点击“回到当前”退出）</div>`;
+      analysisHtml = `<div class="muted small">${t("game.analysis.replayMode", {
+        ply: replay,
+        total: state.moves.length,
+      })}</div>`;
     } else if (!this.options.analysis?.enabled) {
-      analysisHtml = `<div class="muted small">未检测到 Stockfish，实时分析不可用。</div>`;
+      analysisHtml = `<div class="muted small">${t("game.analysis.noStockfish")}</div>`;
     } else if (state.analysis?.error) {
-      analysisHtml = `<div class="muted small">分析不可用：${escapeHtml(state.analysis.error)}</div>`;
+      analysisHtml = `<div class="muted small">${t("game.analysis.unavailable", {
+        error: escapeHtml(state.analysis.error),
+      })}</div>`;
     } else if (state.analysis?.score) {
       const score = state.analysis.score;
       if (score.type === "mate") {
@@ -1279,12 +1302,14 @@ export class ChessGameView {
       }
       const depth =
         state.analysis.depth !== null && state.analysis.depth !== undefined
-          ? `深度 ${state.analysis.depth}`
+          ? t("game.analysis.depth", { depth: state.analysis.depth })
           : "";
       const pv = (state.analysis.pv_san ?? []).slice(0, 8).join(" ");
       const nodes =
         state.analysis.nodes !== null && state.analysis.nodes !== undefined
-          ? ` · ${state.analysis.nodes.toLocaleString()} 节点`
+          ? t("game.analysis.nodes", {
+              nodes: state.analysis.nodes.toLocaleString(),
+            })
           : "";
       analysisHtml = `
         <div class="analysis-score-row">
@@ -1293,26 +1318,28 @@ export class ChessGameView {
         </div>
         ${
           state.analysis.terminal
-            ? `<div class="muted small">当前局面已结束。</div>`
+            ? `<div class="muted small">${t("game.analysis.terminal")}</div>`
             : pv
               ? `<div class="pv-line">${escapeHtml(pv)}</div>`
-              : `<div class="muted small">暂无主要变化。</div>`
+              : `<div class="muted small">${t("game.analysis.noPv")}</div>`
         }
       `;
     } else {
       analysisHtml =
         state.mode === "career"
-          ? `<div class="muted small">正在计算对局评估与回放评注…</div>`
-          : `<div class="muted small">正在计算局面评估…</div>`;
+          ? `<div class="muted small">${t("game.analysis.computingPostGame")}</div>`
+          : `<div class="muted small">${t("game.analysis.computing")}</div>`;
     }
     this.evalBarEl.classList.toggle("flipped", state.flipped);
     this.evalWhiteEl.style.height = `${evalPct}%`;
-    this.evalBarEl.title = `局面评估：${evalText}（白方视角）`;
+    this.evalBarEl.title = t("game.analysis.evalTitle", { eval: evalText });
     const title =
-      state.mode === "career" ? "对局分析（对局已结束）" : "引擎分析";
+      state.mode === "career"
+        ? t("game.analysis.careerTitle")
+        : t("game.analysis.title");
     const careerNote =
       state.mode === "career"
-        ? `<div class="info-box compact">生涯对局已结束：可查看引擎分析、回放棋谱与着法评注。</div>`
+        ? `<div class="info-box compact">${t("game.analysis.careerEndedNote")}</div>`
         : "";
     this.analysisPanelEl.innerHTML = `
       <div class="panel-head">
@@ -1325,7 +1352,7 @@ export class ChessGameView {
       <div class="legend-row">${this.annotationLegendHtml()}</div>
       <label class="checkbox-row"><input type="checkbox" id="show-annotations" ${
         this.showAnnotations ? "checked" : ""
-      } /> 显示着法评注</label>
+      } /> ${t("game.analysis.showAnnotations")}</label>
     `;
   }
 
@@ -1340,8 +1367,8 @@ export class ChessGameView {
     );
     if (engineColors.length === 0) {
       this.calibrationPanelEl.innerHTML = `
-        <div class="panel-head"><h2>引擎棋力校对</h2></div>
-        <div class="muted small">双方均为人类玩家，没有需要校对的引擎。</div>
+        <div class="panel-head"><h2>${t("game.calibration.title")}</h2></div>
+        <div class="muted small">${t("game.calibration.bothHumans")}</div>
       `;
       return;
     }
@@ -1366,24 +1393,24 @@ export class ChessGameView {
           <div class="calibration-side">
             <div class="engine-main">
               <strong>${sideLabel(color)} · ${escapeHtml(info.name ?? info.id)}</strong>
-              <span class="badge">${isUci ? "UCI" : "内置"}</span>
+              <span class="badge">${isUci ? t("common.uci") : t("common.builtin")}</span>
             </div>
             ${
               isUci
                 ? `<div class="field compact">
-                     <label>目标等级分（UCI_Elo）</label>
+                     <label>${t("setup.targetElo")}</label>
                      <input type="number" min="400" max="3500" step="10" value="${escapeHtml(
                        targetElo,
-                     )}" placeholder="留空 = 满棋力" data-cal-color="${color}" data-cal-field="target_elo" />
+                     )}" placeholder="${t("setup.targetEloPlaceholder")}" data-cal-color="${color}" data-cal-field="target_elo" />
                    </div>`
                 : ""
             }
             <div class="field compact">
-              <label>每步限时（秒）</label>
+              <label>${t("setup.timeLimit")}</label>
               <input type="number" min="0.05" max="30" step="0.05" value="${timeLimit}" data-cal-color="${color}" data-cal-field="time_limit" />
             </div>
             <div class="field compact">
-              <label>搜索深度（0 = 自动）</label>
+              <label>${t("setup.searchDepth")}</label>
               <input type="number" min="0" max="30" step="1" value="${depth}" data-cal-color="${color}" data-cal-field="depth" />
             </div>
             ${
@@ -1392,17 +1419,17 @@ export class ChessGameView {
                      <label>Skill Level <span data-cal-skill-label="${color}">${skill}</span></label>
                      <input type="range" min="0" max="20" step="1" value="${skill}" data-cal-color="${color}" data-cal-field="skill_level" />
                    </div>`
-                : `<div class="muted small">内置引擎仅搜索深度影响棋力。</div>`
+                : `<div class="muted small">${t("game.calibration.builtinNote")}</div>`
             }
-            <button type="button" class="small" data-calibrate-apply="${color}">应用棋力</button>
+            <button type="button" class="small" data-calibrate-apply="${color}">${t("game.calibration.apply")}</button>
           </div>
         `;
       })
       .join("");
     this.calibrationPanelEl.innerHTML = `
-      <div class="panel-head"><h2>引擎棋力校对</h2><span class="muted small">仅沙盒</span></div>
+      <div class="panel-head"><h2>${t("game.calibration.title")}</h2><span class="muted small">${t("game.calibration.sandboxOnly")}</span></div>
       ${sections}
-      <div class="muted small panel-note">完整引擎管理与等级分测定请前往“设置”。</div>
+      <div class="muted small panel-note">${t("game.calibration.settingsNote")}</div>
     `;
   }
 
@@ -1411,7 +1438,7 @@ export class ChessGameView {
     if (state.engine_thinking && !state.game_over) {
       this.thinkingEl.classList.remove("hidden");
       const side = state.players[state.turn]?.name ?? sideLabel(state.turn);
-      this.thinkingEl.textContent = `${side} 思考中…`;
+      this.thinkingEl.textContent = t("game.status.thinkingSide", { side });
     } else {
       this.thinkingEl.classList.add("hidden");
     }
@@ -1429,19 +1456,25 @@ export class ChessGameView {
 
   private playerBarHtml(state: ChessSnapshot, color: SideColor): string {
     const info = state.players[color];
-    const name = info?.name || (info?.kind === "human" ? "玩家" : sideLabel(color));
-    const kindLabel = info?.kind === "human" ? "人类" : "引擎";
+    const name =
+      info?.name || (info?.kind === "human" ? t("common.player") : sideLabel(color));
+    const kindLabel =
+      info?.kind === "human" ? t("common.human") : t("common.engine");
     const ratingText = state.external
       ? info?.rating
-        ? `等级分 ${info.rating}`
+        ? t("game.player.rating", { rating: info.rating })
         : ""
       : state.mode === "career" && color === state.engine_color
-        ? `参考等级分 ${state.opponent_rating ?? info?.rating ?? "—"}`
+        ? t("game.player.referenceRating", {
+            rating: state.opponent_rating ?? info?.rating ?? "—",
+          })
         : state.mode === "career"
-          ? `等级分 ${info?.rating ?? state.rating ?? "—"}`
+          ? t("game.player.rating", {
+              rating: info?.rating ?? state.rating ?? "—",
+            })
           : info?.kind === "human"
             ? ""
-            : `参考等级分 ${info?.rating ?? "—"}`;
+            : t("game.player.referenceRating", { rating: info?.rating ?? "—" });
     const opponent = otherColor(color);
     const capturedLetters = color === "white" ? state.captured.black : state.captured.white;
     const capturedGlyphs = capturedLetters
@@ -1469,10 +1502,14 @@ export class ChessGameView {
         <div class="clock-actions">
           <button type="button" class="small primary" data-clock-action="confirm-move" data-clock-btn-color="${color}" ${
             pendingHere ? "" : "disabled"
-          } title="${pendingHere ? "确认着子并停止本方棋钟" : "走子后点击确认"}">确认</button>
+          } title="${
+            pendingHere ? t("game.player.confirmTitleReady") : t("game.player.confirmTitleIdle")
+          }">${t("game.player.confirm")}</button>
           <button type="button" class="small secondary" data-clock-action="cancel-move" data-clock-btn-color="${color}" ${
             pendingHere ? "" : "disabled"
-          } title="${pendingHere ? "撤销尚未确认的着子（不算悔棋）" : "撤销尚未确认的着子"}">撤销</button>
+          } title="${
+            pendingHere ? t("game.player.cancelTitleReady") : t("game.player.cancelTitleIdle")
+          }">${t("game.player.cancel")}</button>
         </div>
       </div>
     `;
@@ -1535,7 +1572,10 @@ export class ChessGameView {
     const state = this.session.state;
     const replay = this.replayIndex();
     if (replay !== null) {
-      this.statusEl.textContent = `回放模式 · 第 ${replay} / ${state.moves.length} 步`;
+      this.statusEl.textContent = t("game.status.replay", {
+        ply: replay,
+        total: state.moves.length,
+      });
       return;
     }
     if (state.game_over) {
@@ -1543,53 +1583,63 @@ export class ChessGameView {
       return;
     }
     if (state.paused) {
-      this.statusEl.textContent = "已暂停";
+      this.statusEl.textContent = t("game.status.paused");
       return;
     }
     if (state.pending_move) {
       const pending = state.pending_move;
+      const side = sideLabel(pending.color);
       if (state.external) {
-        this.statusEl.textContent = `${sideLabel(pending.color)} · 着子待确认（点击“确认”提交到 Lichess，或“撤销”取消）`;
+        this.statusEl.textContent = t("game.status.pendingExternal", { side });
         return;
       }
       this.statusEl.textContent = state.clock.enabled
-        ? `${sideLabel(pending.color)} · 着子待确认（棋钟继续计时，点击“确认”后停钟）`
-        : `${sideLabel(pending.color)} · 着子待确认（点击“确认”完成着子，或“撤销”取消）`;
+        ? t("game.status.pendingTimed", { side })
+        : t("game.status.pending", { side });
       return;
     }
     if (state.engine_thinking) {
-      const name = state.players[state.turn]?.name ?? "引擎";
-      this.statusEl.textContent = `${sideLabel(state.turn)}（${name}）思考中…`;
+      const name = state.players[state.turn]?.name ?? t("common.engine");
+      this.statusEl.textContent = t("game.status.thinkingWithName", {
+        side: sideLabel(state.turn),
+        name,
+      });
       return;
     }
     let who: string;
     if (state.external) {
       who =
         state.turn === state.player_color
-          ? `${sideLabel(state.turn)} · 你的回合（Lichess）`
-          : `${sideLabel(state.turn)} · 等待 Lichess 对手走子`;
+          ? t("game.status.yourTurnExternal", { side: sideLabel(state.turn) })
+          : t("game.status.waitingExternal", { side: sideLabel(state.turn) });
     } else {
       const sideInfo = state.players[state.turn];
       who =
         sideInfo?.kind === "human"
-          ? `${sideLabel(state.turn)} · 你的回合`
-          : `${sideLabel(state.turn)}走棋`;
+          ? t("game.status.yourTurn", { side: sideLabel(state.turn) })
+          : t("game.status.engineTurn", { side: sideLabel(state.turn) });
     }
-    let text = state.in_check ? `${who} · 将军!` : who;
-    if (state.hint && state.hint_allowed) text += ` · 提示：${state.hint.san}`;
+    let text = state.in_check ? t("game.status.withCheck", { who }) : who;
+    if (state.hint && state.hint_allowed) {
+      text += t("game.status.hintSuffix", { san: state.hint.san });
+    }
     this.statusEl.textContent = text;
   }
 
   private resultHeadline(state: ChessSnapshot): string {
     const outcome = state.outcome;
-    if (!outcome) return state.result_text || "对局结束";
+    if (!outcome) return state.result_text || t("game.result.ended");
     const reason = reasonLabel(outcome.reason);
     if (outcome.draw || !outcome.winner) {
-      return `和棋 · ${reason}`;
+      return t("game.result.draw", { reason });
     }
     const winnerInfo = state.players[outcome.winner];
     const winnerName = winnerInfo?.name ?? sideLabel(outcome.winner);
-    return `${sideLabel(outcome.winner)}胜（${winnerName}）· ${reason}`;
+    return t("game.result.win", {
+      side: sideLabel(outcome.winner),
+      name: winnerName,
+      reason,
+    });
   }
 
   private renderResult(): void {
@@ -1603,47 +1653,73 @@ export class ChessGameView {
     let detail = "";
     const last = state.last_result;
     if (state.external) {
-      const gameRef = state.external_game_id ? ` · 对局 ${state.external_game_id}` : "";
+      const gameRef = state.external_game_id
+        ? t("game.result.gameRef", { id: state.external_game_id })
+        : "";
       if (state.mode === "career" && last) {
         const outcomeLabel =
-          last.result === "win" ? "胜" : last.result === "loss" ? "负" : "和";
+          last.result === "win"
+            ? t("common.win")
+            : last.result === "loss"
+              ? t("common.loss")
+              : t("common.draw");
         if (state.career_mode === "ranked") {
           const delta = last.rating_delta;
           const sign = delta > 0 ? "+" : "";
-          detail = `Lichess 外部对弈${gameRef} · 排位赛 · 结果：${outcomeLabel} · 等级分 ${
-            last.rating_before ?? "—"
-          } → ${last.rating_after ?? state.rating ?? "—"}（${sign}${delta}）`;
+          detail = t("game.result.externalRanked", {
+            gameRef,
+            outcome: outcomeLabel,
+            before: last.rating_before ?? "—",
+            after: last.rating_after ?? state.rating ?? "—",
+            delta: `${sign}${delta}`,
+          });
         } else {
-          detail = `Lichess 外部对弈${gameRef} · 休闲赛 · 结果：${outcomeLabel} · 不改变等级分（已计入最近对局与统计）`;
+          detail = t("game.result.externalCasual", {
+            gameRef,
+            outcome: outcomeLabel,
+          });
         }
       } else {
-        detail = `Lichess 外部对弈${gameRef} · 结果已从 Lichess 同步`;
+        detail = t("game.result.externalSandbox", { gameRef });
       }
     } else if (state.mode === "career" && last) {
       const outcomeLabel =
-        last.result === "win" ? "胜" : last.result === "loss" ? "负" : "和";
+        last.result === "win"
+          ? t("common.win")
+          : last.result === "loss"
+            ? t("common.loss")
+            : t("common.draw");
       if (state.career_mode === "ranked") {
         const delta = last.rating_delta;
         const sign = delta > 0 ? "+" : "";
-        detail = `排位赛 · 结果：${outcomeLabel} · 等级分 ${last.rating_before ?? "—"} → ${
-          last.rating_after ?? state.rating ?? "—"
-        }（${sign}${delta}）`;
+        detail = t("game.result.ranked", {
+          outcome: outcomeLabel,
+          before: last.rating_before ?? "—",
+          after: last.rating_after ?? state.rating ?? "—",
+          delta: `${sign}${delta}`,
+        });
       } else {
-        detail = `休闲赛 · 结果：${outcomeLabel} · 不改变等级分`;
+        detail = t("game.result.casual", { outcome: outcomeLabel });
       }
     } else {
-      detail = "自由模式 · 自由对局";
+      detail = t("game.result.sandbox");
     }
     const stats = last?.stats;
     let summary = "";
     if (stats) {
-      summary = `<div class="result-detail">本局：${stats.moves ?? 0} 步着子 · 吃子 ${
-        stats.captures ?? 0
-      } · 被吃 ${stats.lost_pieces ?? 0} · 悔棋 ${stats.undos ?? 0}${
+      const avg =
         stats.avg_cp_loss !== null && stats.avg_cp_loss !== undefined
-          ? ` · 平均损失 ${Number(stats.avg_cp_loss).toFixed(1)} 厘兵`
-          : ""
-      }</div>`;
+          ? t("game.result.summaryAvg", {
+              value: Number(stats.avg_cp_loss).toFixed(1),
+            })
+          : "";
+      summary = `<div class="result-detail">${t("game.result.summary", {
+        moves: stats.moves ?? 0,
+        captures: stats.captures ?? 0,
+        lost: stats.lost_pieces ?? 0,
+        undos: stats.undos ?? 0,
+        avg,
+      })}</div>`;
     }
     this.resultEl.classList.remove("hidden");
     this.resultEl.innerHTML = `
@@ -1653,11 +1729,11 @@ export class ChessGameView {
       <div class="muted small">${
         state.external
           ? state.mode === "career"
-            ? "对局已计入生涯数据，可在右侧“返回对局设置”选择其他 Lichess 对局或本地对局。"
-            : "可在右侧“返回对局设置”选择其他 Lichess 对局或本地对局。"
+            ? t("game.result.noteExternalCareer")
+            : t("game.result.noteExternalSandbox")
           : state.mode === "career"
-            ? "对局已记录到生涯数据，可在右侧开始下一局或查看对局分析。"
-            : "可在右侧“开始下一局”重新选择参数。"
+            ? t("game.result.noteCareer")
+            : t("game.result.noteSandbox")
       }</div>
     `;
   }
@@ -1669,13 +1745,13 @@ export class ChessGameView {
     if (moves.length === 0) {
       this.movesPanelEl.innerHTML = `
         <div class="panel-head">
-          <h2>棋谱</h2>
+          <h2>${t("game.moves.title")}</h2>
           <div class="panel-head-actions">
-            <span class="muted">0 步</span>
+            <span class="muted">${t("game.moves.count", { total: 0 })}</span>
             <button type="button" class="secondary small" data-open-pgn disabled>PGN</button>
           </div>
         </div>
-        <div class="muted">尚未走子。</div>
+        <div class="muted">${t("game.moves.empty")}</div>
       `;
       return;
     }
@@ -1763,43 +1839,45 @@ export class ChessGameView {
     const currentPly = replay ?? total;
     const controls = `
       <div class="replay-controls">
-        <button type="button" class="secondary small" data-replay="first" title="开局" ${
+        <button type="button" class="secondary small" data-replay="first" title="${t("game.moves.first")}" ${
           atStart ? "disabled" : ""
         }>⏮</button>
-        <button type="button" class="secondary small" data-replay="prev" title="上一步" ${
+        <button type="button" class="secondary small" data-replay="prev" title="${t("game.moves.prev")}" ${
           atStart ? "disabled" : ""
         }>◀</button>
-        <button type="button" class="secondary small" data-replay="next" title="下一步" ${
+        <button type="button" class="secondary small" data-replay="next" title="${t("game.moves.next")}" ${
           atEnd ? "disabled" : ""
         }>▶</button>
-        <button type="button" class="secondary small" data-replay="last" title="最后一步" ${
+        <button type="button" class="secondary small" data-replay="last" title="${t("game.moves.last")}" ${
           atEnd ? "disabled" : ""
         }>⏭</button>
-        <button type="button" class="secondary small" data-replay="current" title="回到当前对局" ${
+        <button type="button" class="secondary small" data-replay="current" title="${t("game.moves.currentTitle")}" ${
           replay === null ? "disabled" : ""
-        }>回到当前</button>
+        }>${t("game.moves.current")}</button>
         <span class="muted small replay-label">${
-          replay !== null ? `回放 ${currentPly}/${total}` : `共 ${total} 步`
+          replay !== null
+            ? t("game.moves.replayLabel", { current: currentPly, total })
+            : t("game.moves.totalLabel", { total })
         }</span>
       </div>
     `;
     const tip = state.external
-      ? "Lichess 外部对弈：点击任意着法可回放该局面。"
+      ? t("game.moves.tipExternal")
       : state.mode === "career" && !state.game_over
-        ? "生涯模式：可回放棋谱；对局结束后才能查看引擎分析与评注。"
-        : "点击任意着法可回放该局面；回放时棋盘输入锁定。";
+        ? t("game.moves.tipCareer")
+        : t("game.moves.tip");
     this.movesPanelEl.innerHTML = `
       <div class="panel-head">
-        <h2>棋谱</h2>
+        <h2>${t("game.moves.title")}</h2>
         <div class="panel-head-actions">
-          <span class="muted">${total} 步</span>
+          <span class="muted">${t("game.moves.count", { total })}</span>
           <button type="button" class="secondary small" data-open-pgn>PGN</button>
         </div>
       </div>
       ${controls}
       <div class="moves-scroll">
         <table class="moves-table">
-          <thead><tr><th>#</th><th>白</th><th>黑</th></tr></thead>
+          <thead><tr><th>#</th><th>${t("common.whiteShort")}</th><th>${t("common.blackShort")}</th></tr></thead>
           <tbody>${rowsHtml}</tbody>
         </table>
       </div>
@@ -1811,11 +1889,14 @@ export class ChessGameView {
     const text = this.pgnTextEl.value || this.pgnText;
     try {
       await navigator.clipboard.writeText(text);
-      this.toast("PGN 已复制", "info");
+      this.toast(t("toast.pgnCopied"), "info");
     } catch {
       this.pgnTextEl.select();
       const ok = document.execCommand("copy");
-      this.toast(ok ? "PGN 已复制" : "复制失败，请手动选择文本", ok ? "info" : "error");
+      this.toast(
+        ok ? t("toast.pgnCopied") : t("toast.pgnCopyFailed"),
+        ok ? "info" : "error",
+      );
     }
   }
 
@@ -1850,5 +1931,5 @@ export function timeControlLabel(tc: {
   key: string;
   category: string;
 }): string {
-  return `${tc.key} · ${TIME_CATEGORY_LABELS[tc.category] ?? tc.category}`;
+  return `${tc.key} · ${timeCategoryLabel(tc.category)}`;
 }

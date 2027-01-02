@@ -24,8 +24,9 @@ from pathlib import Path
 from typing import Any
 
 from .paths import bundled_sounds_dir, bundled_speech_dir, ensure_runtime_dir
+from .proc import silent_subprocess_kwargs
 
-# Friendly cue names -> files in lib/sounds/sfx (lowercase WAV names).
+# Friendly cue names -> files in firmware/resources/audio/sfx (lowercase WAV names).
 SOUND_FILES: dict[str, str] = {
     "move": "move.wav",
     "capture": "capture.wav",
@@ -170,6 +171,7 @@ def _run_player(path: Path) -> bool:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=False,
+                **silent_subprocess_kwargs(),
             )
         except (OSError, subprocess.SubprocessError):
             continue
@@ -213,6 +215,7 @@ def _synthesize_speech(text: str, destination: Path) -> bool:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
+            **silent_subprocess_kwargs(),
         )
     except (OSError, subprocess.SubprocessError):
         return False

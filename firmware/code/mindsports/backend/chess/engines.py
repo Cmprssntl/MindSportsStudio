@@ -20,7 +20,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ...i18n import tr
 from ...paths import app_root, bundled_stockfish_dir, data_dir as _paths_data_dir, engines_dir
+from ...proc import silent_subprocess_kwargs
 from . import parse_move, require_chess
 
 STOCKFISH_RELEASE = "sf_19"
@@ -184,12 +186,9 @@ def _calibration_anchor(rating: float) -> tuple[int, str]:
     """Pick the nearest known-strength anchor for the current estimate.
 
     Stockfish can be limited to any UCI_Elo between 1320 and 3190.  For weaker
-    engines the built-in Random (400), Greedy (800) and Minimax (1200) players
-    provide lower anchors.
+    engines the built-in Minimax (1200) player provides a lower anchor.
     """
     candidates: list[tuple[int, str]] = [
-        (400, "random"),
-        (800, "greedy"),
         (1200, "minimax"),
     ]
     stockfish_rating = max(
@@ -360,7 +359,7 @@ def calibrate_engine_rating(
     try:
         ready, message = target.ping()
         if not ready:
-            raise RuntimeError(f"候选引擎无法启动：{message}")
+            raise RuntimeError(tr("engineStartFailed", error=message))
         evaluator = UCIEngine(
             anchor_path,
             name="CalibrationEvaluator",
@@ -401,14 +400,8 @@ def calibrate_engine_rating(
                 anchor_engine: Any = anchor_uci
                 anchor_name = "Stockfish"
             else:
-                anchor_engine = BuiltinEngine(
-                    BuiltinSpec(anchor_kind, depth=2 if anchor_kind == "minimax" else 0)
-                )
-                anchor_name = {
-                    "random": "Random",
-                    "greedy": "Greedy",
-                    "minimax": "Minimax",
-                }.get(anchor_kind, anchor_kind)
+                anchor_engine = BuiltinEngine(BuiltinSpec(anchor_kind, depth=2))
+                anchor_name = "Minimax" if anchor_kind == "minimax" else anchor_kind
             for pair_index in range(2):
                 game_index = round_index * 2 + pair_index
                 opening = _CALIBRATION_OPENINGS[game_index % len(_CALIBRATION_OPENINGS)]
@@ -533,6 +526,7 @@ class UCIEngine:
                 stderr=subprocess.DEVNULL,
                 text=True,
                 bufsize=1,
+                **silent_subprocess_kwargs(),
             )
         except OSError as exc:
             raise RuntimeError(f"could not start engine {self.binary}: {exc}") from exc

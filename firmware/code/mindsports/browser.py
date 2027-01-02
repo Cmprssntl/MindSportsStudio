@@ -15,6 +15,7 @@ from typing import Any
 
 from .net import cdp_targets, find_page_target
 from .paths import bundled_browser_root
+from .proc import silent_subprocess_kwargs
 
 
 # Debian 12 (bookworm) chromium-headless-shell package build shipped in
@@ -186,6 +187,7 @@ def launch_chromium(chromium: str, args: list[str], log_path: Path) -> subproces
             stdout=log,
             stderr=log,
             env=environment,
+            **silent_subprocess_kwargs(),
         )
 
 

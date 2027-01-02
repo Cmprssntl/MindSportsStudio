@@ -57,10 +57,7 @@ class ChessPluginTests(unittest.TestCase):
     def test_engine_profiles_and_defaults(self) -> None:
         options = self.game.options()
         ids = [item["id"] for item in options["engines"]]
-        self.assertEqual(
-            ids[:4],
-            ["stockfish19", "builtin:random", "builtin:greedy", "builtin:minimax"],
-        )
+        self.assertEqual(ids[:2], ["stockfish19", "builtin:minimax"])
         self.assertEqual(options["career"]["rating"], 1500)
         self.assertEqual(options["defaults"]["recommended_elo"], 1500)
         self.assertEqual(options["stockfish"]["version"], "19")
@@ -80,9 +77,9 @@ class ChessPluginTests(unittest.TestCase):
         )["engine"]
         self.assertEqual(updated["rating"], 2100)
         measured = self.game.handle(
-            {"op": "measure_engine", "id": "builtin:random"}
+            {"op": "measure_engine", "id": "builtin:minimax"}
         )["measurement"]
-        self.assertEqual(measured["rating"], 400)
+        self.assertEqual(measured["rating"], 1200)
         removed = self.game.handle(
             {"op": "remove_engine", "id": added["id"]}
         )
@@ -110,8 +107,8 @@ class ChessPluginTests(unittest.TestCase):
         # Anchor selection uses Stockfish in its UCI_Elo range and built-ins
         # for lower ratings.
         self.assertEqual(engine_mod._calibration_anchor(2000), (2000, "stockfish"))
-        self.assertEqual(engine_mod._calibration_anchor(900), (800, "greedy"))
-        self.assertEqual(engine_mod._calibration_anchor(300), (400, "random"))
+        self.assertEqual(engine_mod._calibration_anchor(900), (1200, "minimax"))
+        self.assertEqual(engine_mod._calibration_anchor(300), (1200, "minimax"))
 
         added = self.game.handle(
             {
@@ -167,7 +164,7 @@ class ChessPluginTests(unittest.TestCase):
             {
                 "mode": "career",
                 "career_mode": "ranked",
-                "opponent_id": "builtin:random",
+                "opponent_id": "builtin:minimax",
                 "player_color": "white",
                 "time_mode": "correspondence",
                 "player_name": "Tester",
@@ -189,7 +186,7 @@ class ChessPluginTests(unittest.TestCase):
         history = self.store.history_view()
         self.assertEqual(len(history), 1)
         self.assertEqual(history[0]["mode"], "ranked")
-        self.assertEqual(history[0]["opponent_id"], "builtin:random")
+        self.assertEqual(history[0]["opponent_id"], "builtin:minimax")
         self.assertEqual(history[0]["rating_before"], 1500)
         self.assertEqual(history[0]["rating_after"], snap["career"]["rating"])
 
@@ -198,7 +195,7 @@ class ChessPluginTests(unittest.TestCase):
             {
                 "mode": "career",
                 "career_mode": "casual",
-                "opponent_id": "builtin:random",
+                "opponent_id": "builtin:minimax",
                 "player_color": "black",
                 "casual_rating": 2200,
                 "time_mode": "correspondence",
@@ -440,8 +437,8 @@ class ChessPluginTests(unittest.TestCase):
             {
                 "mode": "sandbox",
                 "sandbox": {
-                    "white": {"id": "builtin:random"},
-                    "black": {"id": "builtin:greedy"},
+                    "white": {"id": "builtin:minimax"},
+                    "black": {"id": "builtin:minimax"},
                 },
                 "time_mode": "correspondence",
             }
@@ -461,7 +458,7 @@ class ChessPluginTests(unittest.TestCase):
             {
                 "mode": "career",
                 "career_mode": "ranked",
-                "opponent_id": "builtin:random",
+                "opponent_id": "builtin:minimax",
                 "player_color": "white",
                 "time_mode": "correspondence",
             }
@@ -511,7 +508,7 @@ class ChessPluginTests(unittest.TestCase):
             {
                 "mode": "career",
                 "career_mode": "ranked",
-                "opponent_id": "builtin:random",
+                "opponent_id": "builtin:minimax",
                 "player_color": "white",
                 "time_mode": "correspondence",
             }
@@ -592,7 +589,7 @@ class ChessPluginTests(unittest.TestCase):
             {
                 "mode": "career",
                 "career_mode": "ranked",
-                "opponent_id": "builtin:random",
+                "opponent_id": "builtin:minimax",
                 "player_color": "white",
                 "time_mode": "correspondence",
             }
@@ -705,7 +702,7 @@ class ChessPluginTests(unittest.TestCase):
             {
                 "mode": "career",
                 "career_mode": "ranked",
-                "opponent_id": "builtin:random",
+                "opponent_id": "builtin:minimax",
                 "player_color": "white",
                 "time_mode": "correspondence",
             }
@@ -730,7 +727,7 @@ class ChessPluginTests(unittest.TestCase):
             {
                 "mode": "career",
                 "career_mode": "ranked",
-                "opponent_id": "builtin:random",
+                "opponent_id": "builtin:minimax",
                 "player_color": "white",
             }
         )
