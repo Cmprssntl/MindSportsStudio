@@ -3123,6 +3123,76 @@ class ChessGame:
             "games": games,
         }
 
+    def _lichess_challenge_user(self, payload: dict[str, Any]) -> dict[str, Any]:
+        client, account = self._require_lichess()
+        normalized = lichess.normalize_account(account)
+        username = str(payload.get("username") or "").strip()
+        if not username:
+            raise ValueError("missing Lichess username")
+        own_names = {
+            str(normalized.get("id") or "").lower(),
+            str(normalized.get("username") or "").lower(),
+        }
+        if username.lower() in own_names:
+            raise ValueError("不能向自己发起 Lichess 挑战")
+        color = str(payload.get("color") or "random").strip().lower()
+        if color not in {"white", "black", "random"}:
+            color = "random"
+        minutes_raw = payload.get("minutes")
+        minutes: float | None = None
+        if minutes_raw is not None:
+            try:
+                parsed_minutes = float(minutes_raw)
+            except (TypeError, ValueError):
+                parsed_minutes = 0.0
+            if parsed_minutes > 0:
+                minutes = parsed_minutes
+        increment = payload.get("increment") or 0
+        try:
+            increment_value = max(0.0, float(increment))
+        except (TypeError, ValueError):
+            increment_value = 0.0
+        days_raw = payload.get("days")
+        days: int | None = None
+        if days_raw is not None:
+            try:
+                days = max(1, min(14, int(days_raw)))
+            except (TypeError, ValueError):
+                days = None
+        challenge = client.challenge_user(
+            username,
+            minutes=minutes,
+            increment=increment_value,
+            days=days,
+            color=color,
+            rated=bool(payload.get("rated", False)),
+        )
+        games: list[dict[str, Any]] = []
+        try:
+            raw = client.playing()
+            games_raw = raw.get("games") if isinstance(raw, dict) else []
+            games = [
+                lichess.normalize_game(item)
+                for item in (games_raw if isinstance(games_raw, list) else [])
+                if isinstance(item, dict)
+            ]
+        except lichess.LichessError:
+            games = []
+        return {
+            "ok": True,
+            "account": normalized,
+            "challenge": {
+                "id": str(challenge.get("id") or ""),
+                "url": challenge.get("url"),
+                "status": challenge.get("status"),
+                "color": challenge.get("color"),
+                "username": username,
+            }
+            if isinstance(challenge, dict)
+            else {"username": username},
+            "games": games,
+        }
+
     def _lichess_move(self, payload: dict[str, Any]) -> dict[str, Any]:
         client, _ = self._require_lichess()
         game_id = str(payload.get("game_id") or payload.get("id") or "").strip()
@@ -3527,6 +3597,8 @@ class ChessGame:
             return self._lichess_games()
         if op == "lichess_challenge_ai":
             return self._lichess_challenge_ai(payload)
+        if op == "lichess_challenge_user":
+            return self._lichess_challenge_user(payload)
         if op == "lichess_move":
             return self._lichess_move(payload)
         if op == "lichess_resign":

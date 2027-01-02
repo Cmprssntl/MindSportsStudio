@@ -207,6 +207,40 @@ class LichessClient:
             raise LichessError(str(payload["error"]))
         return payload if isinstance(payload, dict) else {}
 
+    def challenge_user(
+        self,
+        username: str,
+        *,
+        minutes: float | None = None,
+        increment: float = 0.0,
+        days: int | None = None,
+        color: str = "random",
+        rated: bool = False,
+    ) -> dict[str, Any]:
+        """Challenge a human Lichess user.
+
+        Omitting ``clock.limit``/``clock.increment`` and ``days`` creates an
+        unlimited (no clock) game; passing ``days`` creates a correspondence
+        game and passing ``minutes`` a realtime game.
+        """
+        name = urllib.parse.quote(str(username or "").strip(), safe="")
+        if not name:
+            raise LichessError("缺少 Lichess 用户名")
+        form: dict[str, Any] = {
+            "rated": "true" if rated else "false",
+            "color": color if color in {"white", "black", "random"} else "random",
+            "variant": "standard",
+        }
+        if days is not None:
+            form["days"] = int(days)
+        elif minutes is not None and float(minutes) > 0:
+            form["clock.limit"] = max(1, int(round(float(minutes) * 60)))
+            form["clock.increment"] = max(0, int(round(float(increment or 0))))
+        payload = self._request("POST", f"/api/challenge/{name}", form=form)
+        if isinstance(payload, dict) and payload.get("error"):
+            raise LichessError(str(payload["error"]))
+        return payload if isinstance(payload, dict) else {}
+
     def make_move(self, game_id: str, move: str) -> dict[str, Any]:
         gid = urllib.parse.quote(str(game_id), safe="")
         uci = urllib.parse.quote(str(move), safe="")

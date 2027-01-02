@@ -2238,3 +2238,28 @@ input[type="range"] {
   font-size: 11px;
   color: var(--muted);
 }
+
+.lichess-challenge-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lichess-challenge-row input {
+  flex: 1 1 200px;
+  min-width: 160px;
+}
+
+.lichess-pending-challenge {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lichess-pending-challenge a {
+  color: var(--accent-2);
+  word-break: break-all;
+}

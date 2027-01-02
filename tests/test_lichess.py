@@ -170,6 +170,21 @@ class FakeLichessHandler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if self.path.startswith("/api/challenge/") and not self.path.startswith(
+            "/api/challenge/ai"
+        ):
+            username = urllib.parse.unquote(self.path[len("/api/challenge/") :])
+            self._send(
+                200,
+                {
+                    "id": "humanchallenge1",
+                    "url": "https://lichess.org/humanchallenge1",
+                    "status": "created",
+                    "color": "random",
+                    "username": username,
+                },
+            )
+            return
         if self.path == "/api/puzzle/batch/solve":
             self._send(200, {"puzzles": [], "rounds": []})
             return
@@ -562,36 +577,57 @@ class LichessTests(unittest.TestCase):
                 }
             )
 
-    def test_external_session_challenge_ai(self) -> None:
+    def test_sandbox_external_rejects_lichess_ai_challenge(self) -> None:
+        # Sandbox + Lichess: the opponent must be human, machines cannot play
+        # against Lichess AI.
         self.game.handle({"op": "lichess_status", "token": "good-token"})
-        session = self.game.create_session(
+        with self.assertRaises(ValueError):
+            self.game.create_session(
+                {
+                    "mode": "sandbox",
+                    "external": "lichess",
+                    "lichess_challenge": {
+                        "level": 3,
+                        "minutes": 5,
+                        "increment": 2,
+                        "color": "black",
+                    },
+                }
+            )
+
+    def test_challenge_user_unlimited_omits_clock_fields(self) -> None:
+        self.game.handle({"op": "lichess_status", "token": "good-token"})
+        result = self.game.handle(
             {
-                "mode": "sandbox",
-                "external": "lichess",
-                "lichess_challenge": {
-                    "level": 3,
-                    "minutes": 5,
-                    "increment": 2,
-                    "color": "black",
-                },
+                "op": "lichess_challenge_user",
+                "username": "Bob",
+                "color": "black",
             }
         )
-        self.addCleanup(session.close)
-        self.assertEqual(session.game_id, "newgame1")
-        view = session.snapshot()
-        self.assertTrue(view["external"])
-        self.assertEqual(view["mode"], "sandbox")
-        self.assertEqual(view["players"]["black"]["kind"], "engine")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["challenge"]["id"], "humanchallenge1")
+        self.assertEqual(result["challenge"]["username"], "Bob")
+        self.assertEqual(result["challenge"]["url"], "https://lichess.org/humanchallenge1")
         request = next(
             item
             for item in FakeLichessHandler.requests
-            if item["path"] == "/api/challenge/ai"
+            if item["path"] == "/api/challenge/Bob"
         )
         form = urllib.parse.parse_qs(request["body"])
-        self.assertEqual(form["level"], ["3"])
-        self.assertEqual(form["clock.limit"], ["300"])
-        self.assertEqual(form["clock.increment"], ["2"])
+        # Omitting clock.limit/clock.increment/days creates an unlimited game.
+        self.assertNotIn("clock.limit", form)
+        self.assertNotIn("clock.increment", form)
+        self.assertNotIn("days", form)
+        self.assertEqual(form["rated"], ["false"])
         self.assertEqual(form["color"], ["black"])
+        self.assertEqual(form["variant"], ["standard"])
+        # Cannot challenge yourself.
+        with self.assertRaises(ValueError):
+            self.game.handle(
+                {"op": "lichess_challenge_user", "username": "tester"}
+            )
+        with self.assertRaises(ValueError):
+            self.game.handle({"op": "lichess_challenge_user", "username": ""})
 
     def test_external_session_requires_token(self) -> None:
         with self.assertRaises(ValueError):
