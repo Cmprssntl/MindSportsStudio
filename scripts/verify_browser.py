@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Verify the project-vendored chromium-headless-shell distribution.
 
-The Linux x86_64 kernel and its license files are shipped directly under
-`lib/chrome-headless-shell/`; nothing is downloaded at startup.
+Release packages ship the Linux x86_64 kernel and its license files directly under
+`lib/chrome-headless-shell/`; the large runtime directories are excluded from git
+history. Nothing is downloaded at startup.
 """
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ def check(root: Path | None = None) -> int:
         sys.stderr.write(
             f"[ERROR] bundled Chromium missing at "
             f"{bundle_root(base) / platform_key / 'chromium-headless-shell'}; "
-            "restore lib/chrome-headless-shell from the distribution\n"
+            "restore lib/chrome-headless-shell/linux64 from a release package\n"
         )
         return 1
     licenses = bundle_root(base) / "licenses" / "chromium-headless-shell.copyright"

@@ -241,6 +241,12 @@ PyInstaller binary; its entry resolves `app_root` from `sys.executable` when fro
 launcher copies firmware/state into `~/.local/share/MindSportsStudio/runtime/` and
 symlinks `lib/` to `/opt/mindsportsstudio/lib`. The build needs a prebuilt renderer,
 `uv`, `wine` + Windows Python (PyInstaller), `7z`, `dpkg-deb`, and NSIS.
+The large Chromium runtime directories `lib/chrome-headless-shell/linux64/` and
+`win64/` are gitignored and intentionally absent from git history (GitHub rejects
+files over 100 MiB); only `README.md`, `VERSION` and `licenses/` are tracked, while
+all four release packages bundle the platform runtime. Keep the local `linux64/`
+directory when building releases, and let browser-dependent tests skip on a fresh
+clone without it.
 
 ## Architecture invariants
 
@@ -262,9 +268,11 @@ symlinks `lib/` to `/opt/mindsportsstudio/lib`. The build needs a prebuilt rende
      viewport via `Emulation.setDeviceMetricsOverride`, auto-accepts dialogs.
      `MINDSPORTS_NO_FRONTEND_WINDOW=1` disables the Tk window for tests.
    - **Bundled kernel default:** Linux x86_64 `chromium-headless-shell` from
-     Debian 12 (bookworm) `156.0.8078.159-1~deb12u1`, shipped at
-     `lib/chrome-headless-shell/linux64/` with `chromium-common` resources, bundled
-     runtime shared libraries and `licenses/` (no startup download).
+     Debian 12 (bookworm) `156.0.8078.159-1~deb12u1`, shipped in release packages
+     at `lib/chrome-headless-shell/linux64/` with `chromium-common` resources,
+     bundled runtime shared libraries and `licenses/` (no startup download). The
+     runtime directories are excluded from git history; metadata and licenses
+     remain tracked.
      `browser.CHROME_HEADLESS_SHELL_VERSION` and vendor `VERSION` record the build;
      provenance/URLs/checksums/licenses live in the vendor `README.md` and project
      `README.md`. Precedence: `MINDSPORTS_CHROMIUM` override -> bundled -> system
@@ -541,9 +549,11 @@ symlinks `lib/` to `/opt/mindsportsstudio/lib`. The build needs a prebuilt rende
   `lib/chrome-headless-shell` is not populated. Keep
   `MINDSPORTS_NO_FRONTEND_WINDOW=1` in automated tests so Tk windows don't pop up
   (and tests work without `DISPLAY`).
-- `lib/chrome-headless-shell/` is shipped with the project (distro Debian build +
-  `licenses/` + `README.md`/`VERSION`); `lib/stockfish` stays locally
-  provisioned/gitignored. Keep browser provenance, license files and
+- `lib/chrome-headless-shell/linux64/` is shipped inside release packages (distro
+  Debian build + runtime libraries), while git only tracks `licenses/`,
+  `README.md` and `VERSION`; `lib/stockfish` stays locally provisioned/gitignored.
+  A fresh clone without `linux64/` skips real-Chromium tests; extract it from a
+  release package to run the full suite. Keep browser provenance, license files and
   `CHROME_HEADLESS_SHELL_VERSION` in sync when updating the vendored build.
 - `tests/test_audio.py` covers bundled sound/announcement jobs with a fake audio
   player (including eSpeak NG synthesis from `firmware/resources/audio/` and temp

@@ -39,7 +39,7 @@ MindSportsStudio/
 ├── bin/                      # 守护进程入口可执行文件 + 状态文件（daemon.lock、firmware.hash、
 │                             # modified、pending.json、partition.json、version.json、installer.lock）
 ├── lib/                      # 仅大型、基本不变的外部程序与许可证说明
-│   ├── chrome-headless-shell/  # Linux x86_64 无头 Chromium（linux64/）+ Windows 构建（win64/）+ licenses/
+│   ├── chrome-headless-shell/  # 元数据/licenses/（运行时二进制 linux64/、win64/ 由发布包提供，不入库）
 │   ├── stockfish/            # 本地提供的 Stockfish 19（gitignore）
 │   ├── python/               # 可选随附 Python 运行时/依赖（含 python-chess）
 │   └── licenses/             # 许可证/来源说明（espeak-ng、lichess-sfx、python-chess）
@@ -128,23 +128,26 @@ MindSportsStudio/
 
 ### 内置无头 Chromium 内核
 
-默认内核是随项目分发的 Linux x86_64 `chromium-headless-shell`，来源于 Debian 12
+默认内核是随发布包分发的 Linux x86_64 `chromium-headless-shell`，来源于 Debian 12
 (bookworm) 官方安全仓库的发行版软件包 `chromium-headless-shell`
 `156.0.8078.159-1~deb12u1`（资源文件与运行时库来自对应发行版包，详见下方再分发声明
 与 `lib/chrome-headless-shell/README.md`）。文件版本记录在
 `lib/chrome-headless-shell/VERSION` 与
-`firmware/code/mindsports/browser.py` 的 `CHROME_HEADLESS_SHELL_VERSION`，已直接随项目提供，
-运行前不再下载，也不需要系统安装 Chromium/Chrome 或显示器：
+`firmware/code/mindsports/browser.py` 的 `CHROME_HEADLESS_SHELL_VERSION`，运行前不再
+下载，也不需要系统安装 Chromium/Chrome 或显示器。为避开 GitHub 单文件/仓库大小限制，
+`lib/chrome-headless-shell/linux64/` 与 `win64/` 运行时二进制**不入 Git 历史**，仅保留
+`README.md`、`VERSION` 与 `licenses/`；四个发布包（见“发布包构建”）已内置对应平台的
+完整运行时。从 Git 克隆后要运行游戏或内核测试，请把发布包中的
+`lib/chrome-headless-shell/linux64/` 放回同一路径（本地开发工作区通常已保留该目录）：
 
 ```bash
-# 校验随项目分发的内核、许可证和元数据（不访问网络）
+# 校验内核、许可证和元数据（不访问网络；缺少运行时目录时会报告缺失）
 python3 scripts/verify_browser.py --check
 ```
 
-- `lib/chrome-headless-shell/` 随项目分发（不再在启动时下载）；其中
-  `linux64/` 同时包含内核所需资源文件和运行时共享库，由
-  `browser.launch_chromium()` 通过 `LD_LIBRARY_PATH` 加载。
-- 查找顺序：`MINDSPORTS_CHROMIUM` 显式路径 → 随项目分发的
+- 发布包内的 `lib/chrome-headless-shell/linux64/` 同时包含内核所需资源文件和运行时
+  共享库，由 `browser.launch_chromium()` 通过 `LD_LIBRARY_PATH` 加载。
+- 查找顺序：`MINDSPORTS_CHROMIUM` 显式路径 → 随发布包分发的
   `chromium-headless-shell` → 系统 Chromium/Chrome。传入完整 Chromium 路径可切回
   有窗口模式（自动使用 `--app=<url>`；无头内核则使用位置参数 URL 并加
   `--hide-scrollbars`、`--no-sandbox` 等参数，避免 Ubuntu AppArmor 限制导致内核启动失败）。
@@ -157,7 +160,8 @@ python3 scripts/verify_browser.py --check
 
 ### 第三方二进制与再分发声明
 
-- **Chromium 内核**：`lib/chrome-headless-shell/linux64/chromium-headless-shell`
+- **Chromium 内核**（随发布包分发，Git 仓库仅保留许可证/说明元数据）：
+  `lib/chrome-headless-shell/linux64/chromium-headless-shell`
   以及 `headless_*.pak` 原样取自 Debian 12 (bookworm) 官方安全仓库软件包
   `chromium-headless-shell`，版本 `156.0.8078.159-1~deb12u1`（`amd64`）；
   `icudtl.dat`、`v8_context_snapshot.bin`、`snapshot_blob.bin`、`resources.pak`、
@@ -289,10 +293,12 @@ eSpeak NG 语音引擎、全部语言文件与 A/B 固件槽：
 | `mindsportsstudio_<版本>_amd64.deb` | Debian/Ubuntu 安装包：程序安装到 `/opt/mindsportsstudio`，`/usr/bin/mindsportsstudio` 启动器首次运行时把固件与状态复制到 `~/.local/share/MindSportsStudio/runtime/`，并链接共享的 `lib/` |
 | `MindSportsStudio-<版本>-linux-x64-portable.tar.xz` | Linux 便携归档，解压后运行 `./run.sh` 或 `./MindSportsStudio`，数据保存在目录内 `data/` |
 
-构建前提：已执行 `./scripts/build_renderer.sh`；Linux 上需要 `uv`（自动准备可重定位
-Python 3.12 与 PyInstaller 构建守护进程）、`wine`（交叉构建 Windows 守护进程与
-Python 运行时）、`7z`、`dpkg-deb`、`tar`/`xz`、`zip`；NSIS 在缺失时会通过 `apt-get
-download nsis nsis-common` 解包到 `tmp/packaging/nsis/` 而不需要 root。可单独构建
+构建前提：已执行 `./scripts/build_renderer.sh`，且本地具备
+`lib/chrome-headless-shell/linux64/` 运行时（来自本地工作区或发布包解压）；Linux 上需要
+`uv`（自动准备可重定位 Python 3.12 与 PyInstaller 构建守护进程）、`wine`（交叉构建
+Windows 守护进程与 Python 运行时）、`7z`、`dpkg-deb`、`tar`/`xz`、`zip`；NSIS 在缺失
+时会通过 `apt-get download nsis nsis-common` 解包到 `tmp/packaging/nsis/` 而不需要 root。
+Windows 的 `win64` 运行时由构建脚本按固定版本自动下载并打入包中。可单独构建
 `--targets windows-portable|windows-installer|deb|linux-portable`，`--skip-build` 复用
 已暂存的目录。可通过 `MINDSPORTS_LINUX_PYTHON` 与 `MINDSPORTS_WIN_PYTHON_BUILD` 覆盖
 内置的 Python 运行时来源。Windows 构建会把 eSpeak NG 的 MSI 资产整理为

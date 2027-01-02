@@ -20,12 +20,18 @@ tmp/*
 # Release packaging artifacts
 dist/
 
-# Bundled external packages: Chromium shell is shipped; Stockfish stays local.
-# License notices for firmware-bundled audio assets live under lib/licenses/.
+# Bundled external packages: Chromium runtime binaries are distributed in
+# release packages and are not stored in git history; metadata/licenses stay
+# tracked. Stockfish stays local.
 lib/*
 !lib/.gitkeep
 !lib/chrome-headless-shell/
-!lib/chrome-headless-shell/**
+!lib/chrome-headless-shell/README.md
+!lib/chrome-headless-shell/VERSION
+!lib/chrome-headless-shell/licenses/
+!lib/chrome-headless-shell/licenses/**
+lib/chrome-headless-shell/linux64/
+lib/chrome-headless-shell/win64/
 !lib/licenses/
 !lib/licenses/**
 
