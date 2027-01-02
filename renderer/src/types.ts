@@ -168,6 +168,7 @@ export interface ChessOptions {
   lichess?: {
     ai_level_estimates: Record<string, number>;
     ranked_ai_level: number;
+    puzzle_stats?: PuzzleStats;
   };
 }
 

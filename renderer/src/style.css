@@ -96,6 +96,11 @@ button.link-btn {
   font-weight: 500;
 }
 
+button.link-btn.confirm {
+  color: var(--danger);
+  font-weight: 700;
+}
+
 .hidden {
   display: none !important;
 }

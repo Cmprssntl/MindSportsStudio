@@ -310,6 +310,9 @@ export class App {
   private lichessPuzzleCustomRating = 1500;
   private lichessPuzzleCustomTouched = false;
   private puzzleStats: PuzzleStats | null = null;
+  private puzzleStatsLoading = false;
+  private puzzleStatsResetArmed = false;
+  private puzzleStatsResetTimer: number | null = null;
   private lichessAiLevel = 2;
   private lichessAiColor = "random";
 
@@ -712,6 +715,9 @@ export class App {
   private async refreshOptions(initial: boolean): Promise<void> {
     const options = await getChessOptions();
     this.options = options;
+    if (options.lichess?.puzzle_stats) {
+      this.puzzleStats = options.lichess.puzzle_stats;
+    }
     if (!this.engineById(this.setup.opponentId)) {
       this.setup.opponentId =
         options.engines.find((item) => item.id === options.defaults.opponent_id)?.id ??
@@ -829,8 +835,15 @@ export class App {
         await this.resetCareer();
       }
     } else if (action === "reset-puzzle-stats") {
-      if (window.confirm("确定要重置谜题统计数据吗？此操作不可恢复。")) {
+      if (!this.puzzleStatsResetArmed) {
+        this.armPuzzleStatsReset();
+        if (this.screen === "select") this.renderSelect();
+        this.toast("请再次点击确认重置以清空谜题统计", "warning");
+      } else if (window.confirm("确定要重置谜题统计数据吗？此操作不可恢复。")) {
         await this.resetPuzzleStats();
+      } else {
+        this.disarmPuzzleStatsReset();
+        if (this.screen === "select") this.renderSelect();
       }
     } else if (action === "update-check") {
       await this.checkForUpdates();
@@ -1348,6 +1361,9 @@ export class App {
   // ---------------------------------------------------------------- select
   private renderSelect(): void {
     this.screen = "select";
+    if (!this.puzzleStats && !this.puzzleStatsLoading) {
+      void this.loadPuzzleStats();
+    }
     const career = this.options?.career;
     const active = this.options?.active_career ?? null;
     this.screenRoot.innerHTML = `
@@ -2493,6 +2509,7 @@ export class App {
   }
 
   private async resetPuzzleStats(): Promise<void> {
+    this.disarmPuzzleStatsReset();
     try {
       const result = await lichessProfile({ op: "reset_puzzle_stats" });
       if (result.stats && typeof result.stats === "object") {
@@ -2503,6 +2520,41 @@ export class App {
       this.toast("谜题统计已重置", "info");
     } catch (error) {
       this.toast(`重置失败：${(error as Error).message}`, "error");
+    }
+  }
+
+  private disarmPuzzleStatsReset(): void {
+    this.puzzleStatsResetArmed = false;
+    if (this.puzzleStatsResetTimer !== null) {
+      window.clearTimeout(this.puzzleStatsResetTimer);
+      this.puzzleStatsResetTimer = null;
+    }
+  }
+
+  private armPuzzleStatsReset(): void {
+    this.puzzleStatsResetArmed = true;
+    if (this.puzzleStatsResetTimer !== null) {
+      window.clearTimeout(this.puzzleStatsResetTimer);
+    }
+    this.puzzleStatsResetTimer = window.setTimeout(() => {
+      this.disarmPuzzleStatsReset();
+      if (this.screen === "select") this.renderSelect();
+    }, 6000);
+  }
+
+  private async loadPuzzleStats(): Promise<void> {
+    if (this.puzzleStatsLoading) return;
+    this.puzzleStatsLoading = true;
+    try {
+      const result = await lichessProfile({ op: "lichess_puzzle_stats" });
+      if (result.stats && typeof result.stats === "object") {
+        this.puzzleStats = result.stats as PuzzleStats;
+        if (this.screen === "select") this.renderSelect();
+      }
+    } catch {
+      // Puzzle stats are best-effort UI information.
+    } finally {
+      this.puzzleStatsLoading = false;
     }
   }
 
@@ -2685,7 +2737,11 @@ export class App {
           <h2>谜题统计</h2>
           <div class="panel-head-actions">
             <span class="muted small">本地累计数据</span>
-            <button type="button" class="link-btn" data-app-action="reset-puzzle-stats">重置谜题统计</button>
+            <button
+              type="button"
+              class="link-btn${this.puzzleStatsResetArmed ? " confirm" : ""}"
+              data-app-action="reset-puzzle-stats"
+            >${this.puzzleStatsResetArmed ? "再次点击确认重置" : "重置谜题统计"}</button>
           </div>
         </div>
         <div class="puzzle-stats-grid">
