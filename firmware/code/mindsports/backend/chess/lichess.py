@@ -191,43 +191,19 @@ class LichessClient:
         self,
         *,
         level: int = 2,
-        minutes: float = 5.0,
-        increment: float = 0.0,
-        color: str = "random",
-    ) -> dict[str, Any]:
-        form = {
-            "level": max(1, min(8, int(level))),
-            "clock.limit": max(1, int(round(float(minutes) * 60))),
-            "clock.increment": max(0, int(round(float(increment)))),
-            "color": color if color in {"white", "black", "random"} else "random",
-            "variant": "standard",
-        }
-        payload = self._request("POST", "/api/challenge/ai", form=form)
-        if isinstance(payload, dict) and payload.get("error"):
-            raise LichessError(str(payload["error"]))
-        return payload if isinstance(payload, dict) else {}
-
-    def challenge_user(
-        self,
-        username: str,
-        *,
         minutes: float | None = None,
         increment: float = 0.0,
         days: int | None = None,
         color: str = "random",
-        rated: bool = False,
     ) -> dict[str, Any]:
-        """Challenge a human Lichess user.
+        """Start a game with Lichess AI.
 
-        Omitting ``clock.limit``/``clock.increment`` and ``days`` creates an
-        unlimited (no clock) game; passing ``days`` creates a correspondence
-        game and passing ``minutes`` a realtime game.
+        Omitting the clock fields (and ``days``) creates an unlimited /
+        correspondence game; passing ``days`` creates a days-per-move
+        correspondence game and passing ``minutes`` a realtime game.
         """
-        name = urllib.parse.quote(str(username or "").strip(), safe="")
-        if not name:
-            raise LichessError("缺少 Lichess 用户名")
         form: dict[str, Any] = {
-            "rated": "true" if rated else "false",
+            "level": max(1, min(8, int(level))),
             "color": color if color in {"white", "black", "random"} else "random",
             "variant": "standard",
         }
@@ -236,7 +212,7 @@ class LichessClient:
         elif minutes is not None and float(minutes) > 0:
             form["clock.limit"] = max(1, int(round(float(minutes) * 60)))
             form["clock.increment"] = max(0, int(round(float(increment or 0))))
-        payload = self._request("POST", f"/api/challenge/{name}", form=form)
+        payload = self._request("POST", "/api/challenge/ai", form=form)
         if isinstance(payload, dict) and payload.get("error"):
             raise LichessError(str(payload["error"]))
         return payload if isinstance(payload, dict) else {}

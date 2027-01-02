@@ -170,21 +170,6 @@ class FakeLichessHandler(BaseHTTPRequestHandler):
                 },
             )
             return
-        if self.path.startswith("/api/challenge/") and not self.path.startswith(
-            "/api/challenge/ai"
-        ):
-            username = urllib.parse.unquote(self.path[len("/api/challenge/") :])
-            self._send(
-                200,
-                {
-                    "id": "humanchallenge1",
-                    "url": "https://lichess.org/humanchallenge1",
-                    "status": "created",
-                    "color": "random",
-                    "username": username,
-                },
-            )
-            return
         if self.path == "/api/puzzle/batch/solve":
             self._send(200, {"puzzles": [], "rounds": []})
             return
@@ -595,39 +580,80 @@ class LichessTests(unittest.TestCase):
                 }
             )
 
-    def test_challenge_user_unlimited_omits_clock_fields(self) -> None:
+    def test_challenge_ai_unlimited_omits_clock_fields(self) -> None:
         self.game.handle({"op": "lichess_status", "token": "good-token"})
+        FakeLichessHandler.requests = []
         result = self.game.handle(
             {
-                "op": "lichess_challenge_user",
-                "username": "Bob",
+                "op": "lichess_challenge_ai",
+                "level": 3,
                 "color": "black",
             }
         )
         self.assertTrue(result["ok"])
-        self.assertEqual(result["challenge"]["id"], "humanchallenge1")
-        self.assertEqual(result["challenge"]["username"], "Bob")
-        self.assertEqual(result["challenge"]["url"], "https://lichess.org/humanchallenge1")
+        self.assertEqual(result["challenge"]["id"], "newgame1")
         request = next(
             item
             for item in FakeLichessHandler.requests
-            if item["path"] == "/api/challenge/Bob"
+            if item["path"] == "/api/challenge/ai"
         )
         form = urllib.parse.parse_qs(request["body"])
         # Omitting clock.limit/clock.increment/days creates an unlimited game.
         self.assertNotIn("clock.limit", form)
         self.assertNotIn("clock.increment", form)
         self.assertNotIn("days", form)
-        self.assertEqual(form["rated"], ["false"])
+        self.assertEqual(form["level"], ["3"])
         self.assertEqual(form["color"], ["black"])
         self.assertEqual(form["variant"], ["standard"])
-        # Cannot challenge yourself.
-        with self.assertRaises(ValueError):
-            self.game.handle(
-                {"op": "lichess_challenge_user", "username": "tester"}
-            )
-        with self.assertRaises(ValueError):
-            self.game.handle({"op": "lichess_challenge_user", "username": ""})
+
+    def test_casual_external_unlimited_challenge(self) -> None:
+        self.game.handle({"op": "lichess_status", "token": "good-token"})
+        FakeLichessHandler.requests = []
+        FakeLichessHandler.stream_events["newgame1"] = [
+            {
+                "type": "gameFull",
+                "id": "newgame1",
+                "rated": False,
+                "speed": "correspondence",
+                "variant": {"key": "standard"},
+                "white": {"id": "testerid", "name": "tester", "rating": 1500},
+                "black": {
+                    "id": "stockfish",
+                    "name": "Stockfish level 2",
+                    "rating": 1500,
+                    "ai": 2,
+                },
+                "state": {
+                    "type": "gameState",
+                    "moves": "",
+                    "status": "started",
+                },
+            }
+        ]
+        session = self.game.create_session(
+            {
+                "mode": "career",
+                "career_mode": "casual",
+                "external": "lichess",
+                "lichess_challenge": {
+                    "level": 2,
+                    "color": "white",
+                },
+            }
+        )
+        self.addCleanup(session.close)
+        request = next(
+            item
+            for item in FakeLichessHandler.requests
+            if item["path"] == "/api/challenge/ai"
+        )
+        form = urllib.parse.parse_qs(request["body"])
+        self.assertEqual(form["level"], ["2"])
+        self.assertNotIn("clock.limit", form)
+        self.assertNotIn("clock.increment", form)
+        self.assertNotIn("days", form)
+        view = session.snapshot()
+        self.assertEqual(view["time_mode"], "correspondence")
 
     def test_external_session_requires_token(self) -> None:
         with self.assertRaises(ValueError):

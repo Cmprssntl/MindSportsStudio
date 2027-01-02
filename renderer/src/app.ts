@@ -316,15 +316,6 @@ export class App {
   private lichessAiLevel = 2;
   private lichessAiColor = "random";
   private lichessCasualOpponent: "ai" | "human" = "ai";
-  private lichessChallengeUsername = "";
-  private lichessChallengeBusy = false;
-  private lichessPendingChallenge: {
-    id: string;
-    url: string;
-    username: string;
-  } | null = null;
-  private lichessPendingTimer: number | null = null;
-  private lichessPendingStartedAt = 0;
 
   private setup: SetupState = {
     careerMode: "ranked",
@@ -817,11 +808,6 @@ export class App {
       await this.startExternalSelectedGame();
     } else if (action === "setup-lichess-challenge") {
       await this.startExternalChallenge();
-    } else if (action === "setup-lichess-challenge-user") {
-      await this.sendLichessChallenge();
-    } else if (action === "setup-lichess-cancel-challenge") {
-      this.stopPendingChallengePolling(true);
-      if (this.screen === "setup") this.renderSetup();
     } else if (action === "resume-career") {
       await this.resumeCareer();
     } else if (action === "cselect-toggle") {
@@ -1127,10 +1113,6 @@ export class App {
   }
 
   private handleSetupInput(target: HTMLInputElement): void {
-    if (target.id === "setup-lichess-username") {
-      this.lichessChallengeUsername = target.value;
-      return;
-    }
     if (
       target.dataset.field === "custom-minutes" ||
       target.dataset.field === "custom-increment"
@@ -1327,26 +1309,19 @@ export class App {
 
   private async startExternalChallenge(): Promise<void> {
     const time = this.timeConfig();
-    if (
-      time.time_mode !== "realtime" ||
-      Number(time.clock_minutes ?? 0) <= 0
-    ) {
-      this.toast(
-        "与 Lichess 电脑对局需要选择限时时间控制（预设或自定义）",
-        "warning",
-      );
-      return;
-    }
     const rankedAuto =
       this.setupMode === "career" && this.setup.careerMode === "ranked";
-    await this.startExternalSession({
-      lichess_challenge: {
-        level: rankedAuto ? this.rankedLichessLevel() : this.lichessAiLevel,
-        minutes: Number(time.clock_minutes),
-        increment: Number(time.clock_increment ?? 0),
-        color: this.lichessAiColor,
-      },
-    });
+    const challenge: Record<string, unknown> = {
+      level: rankedAuto ? this.rankedLichessLevel() : this.lichessAiLevel,
+      color: this.lichessAiColor,
+    };
+    // Correspondence / unlimited: omit the clock fields so Lichess creates
+    // an unlimited game instead of a realtime one.
+    if (time.time_mode === "realtime" && Number(time.clock_minutes ?? 0) > 0) {
+      challenge.minutes = Number(time.clock_minutes);
+      challenge.increment = Number(time.clock_increment ?? 0);
+    }
+    await this.startExternalSession({ lichess_challenge: challenge });
   }
 
   // ------------------------------------------------------------------ title
@@ -1700,9 +1675,6 @@ export class App {
   // ---------------------------------------------------------------- setup
   private renderSetup(): void {
     this.screen = "setup";
-    if (this.lichessPendingChallenge && this.lichessPendingTimer === null) {
-      this.startPendingChallengePolling();
-    }
     const mode = this.setupMode;
     let body = `<div class="muted">加载对局配置中…</div>`;
     if (this.options) {
@@ -1866,7 +1838,7 @@ export class App {
     const note = this.setup.external
       ? this.setupUsesLichessAi()
         ? "执子用于与 Lichess 电脑的对局。"
-        : "发起挑战时使用所选执子（随机/白/黑）；选择进行中的 Lichess 对局时将自动使用你在该局中的执子。"
+        : "选择进行中的 Lichess 对局时将自动使用你在该局中的执子。"
       : "";
     return `
       <div class="field">
@@ -1940,7 +1912,7 @@ export class App {
       const level = ranked ? this.rankedLichessLevel() : this.lichessAiLevel;
       const estimate = this.lichessLevelEstimate(level);
       const realtime = this.timeConfig().time_mode === "realtime";
-      const disabled = !this.lichessValid || this.starting || !realtime;
+      const disabled = !this.lichessValid || this.starting;
       return `
         <button type="button" class="primary wide" data-app-action="setup-lichess-challenge" ${
           disabled ? "disabled" : ""
@@ -1949,7 +1921,7 @@ export class App {
         } ${level}，评分约 ${estimate}）</button>
         ${
           !realtime
-            ? `<div class="notice warning">请先选择限时时间控制（预设或自定义），Lichess 电脑对局不支持不限时。</div>`
+            ? `<div class="muted small">通讯棋（不限时）会创建 Lichess 不限时对局，不设计时钟。</div>`
             : ""
         }
       `;
@@ -2024,9 +1996,8 @@ export class App {
             ${opponentSelect}
             <div class="field">
               <div class="readonly-value">人类对手（Lichess 外部对弈）</div>
-              <div class="muted small">休闲赛不改变等级分，对局结果与详细统计仍计入“最近对局”记录；可发起不限时挑战或附着进行中的 Lichess 对局。</div>
+              <div class="muted small">休闲赛不改变等级分，对局结果与详细统计仍计入“最近对局”记录；可附着进行中的 Lichess 对局进行对弈。</div>
             </div>
-            ${this.lichessHumanChallengeHtml()}
             ${this.lichessGamesListHtml()}
           `;
         }
@@ -2089,8 +2060,8 @@ export class App {
         : "";
     const timeNote = this.setup.external
       ? this.setupUsesLichessAi()
-        ? "时间控制用于与 Lichess 电脑的对局（需选择限时控制，通讯棋不限时不适用）。"
-        : "选择进行中的 Lichess 对局时以该局时间为准；发起的不限时挑战不设棋钟。"
+        ? "时间控制用于与 Lichess 电脑的对局（通讯棋不限时会创建不设棋钟的 Lichess 不限时对局）。"
+        : "选择进行中的 Lichess 对局时以该局时间为准。"
       : "";
     return `
       ${modeTabs}
@@ -2110,9 +2081,8 @@ export class App {
         <div class="field">
           <label>对手棋力</label>
           <div class="readonly-value">人类对手（Lichess 外部对弈）</div>
-          <div class="muted small">沙盒模式下使用 Lichess 对局时，另一方只能是人类玩家，不允许机器与 Lichess 对战；可发起不限时挑战或附着进行中的 Lichess 对局。</div>
+          <div class="muted small">沙盒模式下使用 Lichess 对局时，另一方只能是人类玩家，不允许机器与 Lichess 对战；可附着进行中的 Lichess 对局。</div>
         </div>
-        ${this.lichessHumanChallengeHtml()}
         ${this.lichessGamesListHtml()}
       `;
     } else {
@@ -2180,7 +2150,7 @@ export class App {
       `;
     }
     const timeNote = this.setup.external
-      ? "选择进行中的 Lichess 对局时以该局时间为准；发起的不限时挑战不设棋钟。"
+      ? "选择进行中的 Lichess 对局时以该局时间为准。"
       : "";
     return `
       ${this.sourceSelectFieldHtml()}
@@ -2785,159 +2755,6 @@ export class App {
       this.lichessGamesBusy = false;
       if (this.screen === "setup") this.renderSetup();
     }
-  }
-
-  private stopPendingChallengePolling(clearPending: boolean): void {
-    if (this.lichessPendingTimer !== null) {
-      window.clearInterval(this.lichessPendingTimer);
-      this.lichessPendingTimer = null;
-    }
-    if (clearPending) {
-      this.lichessPendingChallenge = null;
-      this.lichessPendingStartedAt = 0;
-    }
-  }
-
-  private startPendingChallengePolling(): void {
-    if (this.lichessPendingTimer !== null) return;
-    if (this.lichessPendingStartedAt <= 0) {
-      this.lichessPendingStartedAt = Date.now();
-    }
-    const tick = async (): Promise<void> => {
-      const pending = this.lichessPendingChallenge;
-      if (!pending || !this.lichessValid) {
-        this.stopPendingChallengePolling(false);
-        return;
-      }
-      if (this.screen !== "setup") {
-        // Pause while away from the setup page; renderSetup resumes polling.
-        if (this.lichessPendingTimer !== null) {
-          window.clearInterval(this.lichessPendingTimer);
-          this.lichessPendingTimer = null;
-        }
-        return;
-      }
-      if (Date.now() - this.lichessPendingStartedAt > 180000) {
-        this.stopPendingChallengePolling(true);
-        if (this.screen === "setup") this.renderSetup();
-        this.toast(`等待 ${pending.username} 接受挑战超时`, "warning");
-        return;
-      }
-      try {
-        const result = await lichessProfile({ op: "lichess_games" });
-        if (result.account && typeof result.account === "object") {
-          this.lichessAccount = result.account as LichessAccount;
-        }
-        const games = Array.isArray(result.games)
-          ? (result.games as LichessGame[])
-          : [];
-        this.lichessGames = games;
-        const accepted = games.find((game) => game.id === pending.id);
-        if (!accepted) return;
-        this.stopPendingChallengePolling(true);
-        this.lichessSelectedGameId = accepted.id;
-        if (this.screen !== "setup" || this.starting) return;
-        this.toast(`${pending.username} 已接受挑战，正在进入对局…`, "info");
-        await this.startExternalSession({ lichess_game_id: accepted.id });
-      } catch {
-        // Keep polling until the timeout or the user stops waiting.
-      }
-    };
-    this.lichessPendingTimer = window.setInterval(() => {
-      void tick();
-    }, 3000);
-  }
-
-  private async sendLichessChallenge(): Promise<void> {
-    if (this.lichessChallengeBusy || this.starting) return;
-    const username = this.lichessChallengeUsername.trim();
-    if (!username) {
-      this.toast("请输入要挑战的 Lichess 用户名", "warning");
-      return;
-    }
-    if (!this.lichessValid) {
-      this.toast("请先在设置中配置并验证有效的 Lichess API Token", "warning");
-      return;
-    }
-    this.lichessChallengeBusy = true;
-    if (this.screen === "setup") this.renderSetup();
-    try {
-      const result = await lichessProfile({
-        op: "lichess_challenge_user",
-        username,
-        color: this.lichessAiColor,
-      });
-      if (result.account && typeof result.account === "object") {
-        this.lichessAccount = result.account as LichessAccount;
-      }
-      if (Array.isArray(result.games)) {
-        this.lichessGames = result.games as LichessGame[];
-      }
-      const challenge =
-        result.challenge && typeof result.challenge === "object"
-          ? (result.challenge as Record<string, unknown>)
-          : {};
-      const id = String(challenge.id ?? "").trim();
-      const rawUrl = String(challenge.url ?? "").trim();
-      const url = rawUrl.startsWith("https://lichess.org/") ? rawUrl : "";
-      if (!id) {
-        this.toast("Lichess 未返回挑战 ID", "error");
-      } else {
-        this.stopPendingChallengePolling(false);
-        this.lichessPendingChallenge = { id, url, username };
-        this.lichessChallengeUsername = "";
-        this.startPendingChallengePolling();
-        this.toast(`已向 ${username} 发送不限时挑战，等待对方接受…`, "info");
-      }
-    } catch (error) {
-      this.toast(`发起挑战失败：${(error as Error).message}`, "error");
-    } finally {
-      this.lichessChallengeBusy = false;
-      if (this.screen === "setup") this.renderSetup();
-    }
-  }
-
-  private lichessHumanChallengeHtml(): string {
-    const pending = this.lichessPendingChallenge;
-    const pendingHtml = pending
-      ? `
-        <div class="notice lichess-pending-challenge">
-          <div>
-            已向 <b>${escapeHtml(pending.username)}</b> 发送不限时挑战（ID
-            ${escapeHtml(pending.id)}），等待对方接受…
-            ${
-              pending.url
-                ? `<a href="${escapeHtml(pending.url)}" target="_blank" rel="noreferrer">${escapeHtml(
-                    pending.url,
-                  )}</a>`
-                : ""
-            }
-          </div>
-          <button type="button" class="secondary small" data-app-action="setup-lichess-cancel-challenge">停止等待</button>
-        </div>
-      `
-      : "";
-    const disabled =
-      !this.lichessValid || this.starting || this.lichessChallengeBusy;
-    return `
-      <div class="field lichess-challenge-field">
-        <label for="setup-lichess-username">向 Lichess 用户发起不限时挑战</label>
-        <div class="lichess-challenge-row">
-          <input
-            id="setup-lichess-username"
-            type="text"
-            value="${escapeHtml(this.lichessChallengeUsername)}"
-            placeholder="输入 Lichess 用户名"
-            data-field="lichess-challenge-username"
-          />
-          <button type="button" class="primary small" data-app-action="setup-lichess-challenge-user" ${
-            disabled ? "disabled" : ""
-          }>${this.lichessChallengeBusy ? "发送中…" : "发起不限时挑战"}</button>
-        </div>
-        <div class="muted small">挑战通过 Lichess 发送（通讯棋，不设棋钟）；对方接受后自动进入对局。</div>
-      </div>
-      ${pendingHtml}
-    `;
   }
 
   private puzzleDifficultyOptions(): CSelectOption[] {

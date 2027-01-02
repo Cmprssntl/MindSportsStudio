@@ -296,26 +296,24 @@ packages from `firmware/code` (`package-dir = {"" = "firmware/code"}`).
    `auto_confirm_move` (in `data/settings.json`, default false) restores immediate
    moves. Optional Lichess integration uses `data/settings.json`
    `lichess_api_token` (validated only after `/api/account` succeeds) and profile
-   ops `lichess_status`/`lichess_games`/`lichess_challenge_ai`/
-   `lichess_challenge_user`/`lichess_move`/`lichess_resign`/`lichess_puzzle`/
-   `lichess_puzzle_move` backed by `backend/chess/lichess.py`
-   (`MINDSPORTS_LICHESS_API_URL` test override). Career (ranked/casual) and
-   sandbox setup share one unified form: the top `.cselect` chooses
-   “本地对局 / Lichess 外部对弈” (Lichess option disabled until the token is
-   validated), followed by 执棋, 对手棋力 and 时间控制 (通讯棋不限时 / presets /
-   自定义 minutes+increment inputs). A single primary start button is rendered
-   per form. Lichess has no standalone games page: selecting Lichess uses an
-   `external:"lichess"` session with `lichess_game_id` (attach an ongoing game)
-   or `lichess_challenge` (challenge Lichess AI). Ranked Lichess only matches
-   the Lichess AI with the level forced from the player's rating; casual
-   Lichess offers either Lichess AI (selectable levels 1–8) or a human
-   opponent; sandbox Lichess is human-only (no machine vs Lichess AI; the
-   backend rejects AI challenges in sandbox). Human opponents can be attached
-   from ongoing games or challenged through `POST /api/challenge/{username}`
-   as an unlimited (no clock/days) game via profile op
-   `lichess_challenge_user`; the UI polls `/api/account/playing` until the
-   challenge is accepted and then attaches the game. Such sessions are
-   implemented by `backend/chess/external.py`
+   ops `lichess_status`/`lichess_games`/`lichess_challenge_ai`/`lichess_move`/
+   `lichess_resign`/`lichess_puzzle`/`lichess_puzzle_move` backed by
+   `backend/chess/lichess.py` (`MINDSPORTS_LICHESS_API_URL` test override).
+   Career (ranked/casual) and sandbox setup share one unified form: the top
+   `.cselect` chooses “本地对局 / Lichess 外部对弈” (Lichess option disabled
+   until the token is validated), followed by 执棋, 对手棋力 and 时间控制
+   (通讯棋不限时 / presets / 自定义 minutes+increment inputs). A single primary
+   start button is rendered per form. Lichess has no standalone games page:
+   selecting Lichess uses an `external:"lichess"` session with
+   `lichess_game_id` (attach an ongoing game) or `lichess_challenge` (challenge
+   Lichess AI). Lichess AI challenges support realtime (clock fields) and
+   unlimited/correspondence (omitting `clock.limit`/`clock.increment`/`days`).
+   Ranked Lichess only matches the Lichess AI with the level forced from the
+   player's rating; casual Lichess offers either Lichess AI (selectable levels
+   1–8) or a human opponent; sandbox Lichess is human-only (no machine vs
+   Lichess AI; the backend rejects AI challenges in sandbox). Human opponents
+   are attached from ongoing Lichess games. Such sessions are implemented by
+   `backend/chess/external.py`
    (`LichessBoardSession`), expose the regular `snapshot()`/`apply()` protocol
    with `external:true`, sync moves/status/clocks through the Board API NDJSON
    stream, and support staged confirm/cancel, move, resign and draw. Career

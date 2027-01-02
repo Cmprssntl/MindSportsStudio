@@ -101,13 +101,8 @@ class LichessBoardSession:
         self._challenge_level: int | None = None
         self._opponent_rating_override: int | None = None
         ranked_auto = self.mode == "career" and self.career_mode == "ranked"
-        challenge_username = (
-            str(challenge.get("username") or "").strip()
-            if isinstance(challenge, dict)
-            else ""
-        )
         if ranked_auto:
-            if game_id or not isinstance(challenge, dict) or challenge_username:
+            if game_id or not isinstance(challenge, dict):
                 raise ValueError(
                     "生涯排位赛的 Lichess 对局仅支持与 Lichess 电脑对战"
                     "（系统会按当前等级分自动选择 AI 等级）"
@@ -117,19 +112,11 @@ class LichessBoardSession:
             self._opponent_rating_override = lichess.LICHESS_AI_LEVEL_ESTIMATES[level]
             challenge = {**challenge, "level": level}
         elif self.mode == "sandbox":
-            if isinstance(challenge, dict) and not challenge_username:
+            if isinstance(challenge, dict):
                 raise ValueError(
                     "沙盒模式下使用 Lichess 对局时，另一方只能是人类玩家，"
                     "不能与 Lichess 电脑对战"
                 )
-            if isinstance(challenge, dict) and challenge_username:
-                raise ValueError(
-                    "请先向 Lichess 用户发起不限时挑战，对方接受后选择该对局开始"
-                )
-        elif isinstance(challenge, dict) and challenge_username:
-            raise ValueError(
-                "请先向 Lichess 用户发起不限时挑战，对方接受后选择该对局开始"
-            )
         elif isinstance(challenge, dict):
             # Career casual may pick any Lichess AI level (1-8).
             level = max(1, min(8, int(challenge.get("level") or 2)))
@@ -137,11 +124,37 @@ class LichessBoardSession:
             self._opponent_rating_override = lichess.LICHESS_AI_LEVEL_ESTIMATES[level]
             challenge = {**challenge, "level": level}
         if not game_id and isinstance(challenge, dict):
+            minutes_raw = challenge.get("minutes")
+            minutes: float | None = None
+            if minutes_raw is not None:
+                try:
+                    parsed_minutes = float(minutes_raw)
+                except (TypeError, ValueError):
+                    parsed_minutes = 0.0
+                if parsed_minutes > 0:
+                    minutes = parsed_minutes
+            increment_raw = challenge.get("increment") or 0
+            try:
+                increment = max(0.0, float(increment_raw))
+            except (TypeError, ValueError):
+                increment = 0.0
+            days_raw = challenge.get("days")
+            days: int | None = None
+            if days_raw is not None:
+                try:
+                    parsed_days = int(days_raw)
+                except (TypeError, ValueError):
+                    parsed_days = 0
+                if parsed_days in {1, 2, 3, 5, 7, 10, 14}:
+                    days = parsed_days
+            if days is not None:
+                minutes = None
             try:
                 response = self._client.challenge_ai(
                     level=int(challenge.get("level") or 2),
-                    minutes=float(challenge.get("minutes") or 5.0),
-                    increment=float(challenge.get("increment") or 0.0),
+                    minutes=minutes,
+                    increment=increment,
+                    days=days,
                     color=str(challenge.get("color") or "random"),
                 )
             except lichess.LichessError as exc:
