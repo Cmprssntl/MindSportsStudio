@@ -18,3 +18,7 @@ required by their licenses:
   [Enigmahack](https://github.com/Enigmahack), AGPL-3.0-or-later):
   `LICENSE-lila.txt` and `README.md`. Runtime WAV files live in
   `firmware/resources/audio/sfx/`.
+- `python-chess/` — [python-chess](https://github.com/niklasf/python-chess)
+  (GPL-3.0-or-later): `LICENSE.txt`. The pure-Python `chess` package is
+  bundled under `lib/python/site-packages/chess/` and the interpreter's
+  site-packages in release packages.

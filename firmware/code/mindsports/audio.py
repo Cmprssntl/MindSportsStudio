@@ -17,6 +17,7 @@ import queue
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import wave
@@ -54,12 +55,19 @@ def _enabled() -> bool:
     }
 
 
+_WINSOUND_PLAYER = "__winsound__"
+
+
 def _player_commands() -> list[list[str]]:
     override = os.environ.get("MINDSPORTS_AUDIO_PLAYER", "").strip()
     if override:
         parsed = shlex.split(override)
         return [parsed] if parsed else []
     players: list[list[str]] = []
+    if sys.platform == "win32":
+        # The standard-library winsound module plays WAV files on Windows,
+        # so no external audio player is required.
+        players.append([_WINSOUND_PLAYER])
     for name in ("pw-play", "paplay", "aplay", "ffplay"):
         found = shutil.which(name)
         if found:
@@ -77,9 +85,18 @@ def _play_command(player: list[str], path: Path) -> list[str]:
 
 
 def _speech_engine() -> Path | None:
-    candidate = bundled_speech_dir() / "espeak-ng"
-    if candidate.is_file() and os.access(candidate, os.X_OK):
-        return candidate
+    speech_dir = bundled_speech_dir()
+    names = (
+        ("espeak-ng.exe", "espeak_ng.exe", "espeak-ng")
+        if sys.platform == "win32"
+        else ("espeak-ng", "espeak_ng")
+    )
+    for name in names:
+        candidate = speech_dir / name
+        if candidate.is_file() and (
+            sys.platform == "win32" or os.access(candidate, os.X_OK)
+        ):
+            return candidate
     return None
 
 
@@ -97,7 +114,9 @@ def backend_info() -> dict[str, Any]:
         "sound_dir": str(sound_dir),
         "sounds": available_sounds,
         "player": players[0][0] if players else None,
-        "players": [item[0] for item in players],
+        "players": [
+            "winsound" if item[0] == _WINSOUND_PLAYER else item[0] for item in players
+        ],
         "speech_engine": str(engine) if engine else None,
         "speech_available": bool(engine and players),
     }
@@ -164,6 +183,16 @@ def _run_player(path: Path) -> bool:
         return False
     timeout = _wav_timeout(path)
     for player in players:
+        if player[0] == _WINSOUND_PLAYER:
+            try:
+                import winsound
+
+                winsound.PlaySound(
+                    str(path), winsound.SND_FILENAME | winsound.SND_NODEFAULT
+                )
+                return True
+            except Exception:  # noqa: BLE001 - audio is best-effort
+                continue
         try:
             completed = subprocess.run(
                 _play_command(player, path),

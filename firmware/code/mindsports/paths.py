@@ -35,6 +35,13 @@ def app_root() -> Path:
     override = os.environ.get("MINDSPORTS_ROOT", "").strip()
     if override:
         return Path(override).expanduser().resolve()
+    # PyInstaller/frozen daemon executables keep modules in a temporary or
+    # internal directory; locate the root from the real executable instead.
+    if getattr(sys, "frozen", False):
+        start = Path(sys.executable).resolve().parent
+        for candidate in (start, *start.parents):
+            if (candidate / "firmware").is_dir() and (candidate / "bin").is_dir():
+                return candidate
     here = Path(__file__).resolve()
     for candidate in here.parents:
         if (candidate / "firmware").is_dir() and (candidate / "bin").is_dir():
@@ -63,6 +70,8 @@ def current_firmware_dir() -> Path:
     In the repository this is ``<root>/firmware`` (payload code/resources); in
     an installed distribution it is ``<root>/firmware/A`` or ``.../B``.
     """
+    if getattr(sys, "frozen", False):
+        return firmware_root()
     return Path(__file__).resolve().parents[2]
 
 

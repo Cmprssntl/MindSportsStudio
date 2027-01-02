@@ -17,6 +17,9 @@ firmware/B/
 tmp/*
 !tmp/.gitkeep
 
+# Release packaging artifacts
+dist/
+
 # Bundled external packages: Chromium shell is shipped; Stockfish stays local.
 # License notices for firmware-bundled audio assets live under lib/licenses/.
 lib/*

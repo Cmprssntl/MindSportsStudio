@@ -215,6 +215,9 @@ python3 scripts/verify_browser.py --check
 # Tests (self-bootstrap firmware/code into sys.path and PYTHONPATH)
 python3 -m unittest discover -s tests -v
 
+# Build the four release packages -> dist/release/ (with SHA256SUMS)
+python3 scripts/package_release.py --targets all
+
 # Individual modes for debugging
 PYTHONPATH=firmware/code python3 -m mindsports.backend --runtime-dir /tmp/mss
 PYTHONPATH=firmware/code python3 -m mindsports.boot --runtime-dir /tmp/mss [--no-chromium]
@@ -224,6 +227,20 @@ PYTHONPATH=firmware/code python3 -m mindsports.frontend --backend-url http://127
 Python side is stdlib-only by design; do not add runtime deps without good reason.
 Renderer is TypeScript + Vite, vanilla TS (no React). `pyproject.toml` maps
 packages from `firmware/code` (`package-dir = {"" = "firmware/code"}`).
+
+**Release packaging** (`scripts/package_release.py`, version from
+`mindsports.__version__`, currently 1.0.0) produces four self-contained artifacts in
+`dist/release/` (gitignored): Windows per-user NSIS installer
+(`scripts/windows_installer.nsi`), Windows portable ZIP, Debian `.deb`, and Linux
+portable `.tar.xz`. Every artifact bundles Python 3.12 (Tk + python-chess), the
+platform Chromium headless shell (Windows uses Chrome for Testing 156.0.8078.80 in
+`lib/chrome-headless-shell/win64`), Stockfish 19, eSpeak NG (Windows: `espeak-ng.exe`
++ `libespeak-ng.dll`), `data/lang/` and both A/B slots. Only the daemon is a
+PyInstaller binary; its entry resolves `app_root` from `sys.executable` when frozen
+(`paths.app_root`), so keep `firmware/` and `bin/` next to the executable. The Debian
+launcher copies firmware/state into `~/.local/share/MindSportsStudio/runtime/` and
+symlinks `lib/` to `/opt/mindsportsstudio/lib`. The build needs a prebuilt renderer,
+`uv`, `wine` + Windows Python (PyInstaller), `7z`, `dpkg-deb`, and NSIS.
 
 ## Architecture invariants
 

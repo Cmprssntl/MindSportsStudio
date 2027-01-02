@@ -19,22 +19,37 @@ from .proc import silent_subprocess_kwargs
 
 
 # Debian 12 (bookworm) chromium-headless-shell package build shipped in
-# lib/chrome-headless-shell/linux64 (see its README/licenses).
+# lib/chrome-headless-shell/linux64 (see its README/licenses). Windows uses
+# the matching Chrome for Testing headless shell in .../win64.
 CHROME_HEADLESS_SHELL_VERSION = "156.0.8078.159-1~deb12u1"
+CHROME_HEADLESS_SHELL_WINDOWS_VERSION = "156.0.8078.80"
 
-# The distro build is currently vendored for Linux x86_64 only. Other hosts
-# fall back to an installed system Chromium/Chrome via find_chromium().
 _LINUX_PLATFORMS = {
     "x86_64": "linux64",
     "amd64": "linux64",
+}
+_WINDOWS_PLATFORMS = {
+    "x86_64": "win64",
+    "amd64": "win64",
+    "arm64": "win64",
 }
 
 
 def bundled_platform_key() -> str | None:
     """Return the vendor platform directory for this host, if one is bundled."""
+    machine = platform.machine().lower()
     if sys.platform.startswith("linux"):
-        return _LINUX_PLATFORMS.get(platform.machine().lower())
+        return _LINUX_PLATFORMS.get(machine)
+    if sys.platform == "win32":
+        return _WINDOWS_PLATFORMS.get(machine)
     return None
+
+
+def bundled_browser_version(platform_key: str | None = None) -> str:
+    key = platform_key or bundled_platform_key()
+    if key == "win64":
+        return CHROME_HEADLESS_SHELL_WINDOWS_VERSION
+    return CHROME_HEADLESS_SHELL_VERSION
 
 
 def browser_binary_names() -> tuple[str, ...]:

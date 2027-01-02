@@ -7,6 +7,7 @@ import ctypes
 import json
 import os
 import queue
+import shutil
 import signal
 import subprocess
 import sys
@@ -35,8 +36,9 @@ def _log(runtime_dir: Path, message: str) -> None:
             handle.write(line)
     except OSError:
         pass
-    sys.stderr.write(line)
-    sys.stderr.flush()
+    if sys.stderr is not None:
+        sys.stderr.write(line)
+        sys.stderr.flush()
 
 
 def _enable_subreaper() -> None:
@@ -50,7 +52,31 @@ def _enable_subreaper() -> None:
         pass
 
 
+def _windows_process_status(pid: int) -> tuple[bool, int | None]:
+    """Return ``(alive, exit_code)`` for a Windows PID without killing it."""
+    try:
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x00100000 | 0x1000, False, int(pid))
+        if not handle:
+            return False, None
+        try:
+            code = ctypes.c_ulong(0)
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False, None
+            if code.value == 259:  # STILL_ACTIVE
+                return True, None
+            return False, int(code.value)
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:  # noqa: BLE001
+        return False, None
+
+
 def _pid_alive(pid: int) -> bool:
+    if os.name == "nt":  # pragma: no cover - Windows path
+        # os.kill(pid, 0) terminates the process on Windows; query the handle.
+        alive, _ = _windows_process_status(pid)
+        return alive
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -66,12 +92,22 @@ def _kill_pids(pids: list[int], sig: int) -> None:
             continue
         try:
             if os.name == "nt":  # pragma: no cover - Windows path
-                subprocess.run(
-                    ["taskkill", "/T", "/F", "/PID", str(pid)],
-                    check=False,
-                    timeout=5,
-                    **silent_subprocess_kwargs(),
-                )
+                taskkill = shutil.which("taskkill")
+                if taskkill:
+                    subprocess.run(
+                        [taskkill, "/T", "/F", "/PID", str(pid)],
+                        check=False,
+                        timeout=5,
+                        **silent_subprocess_kwargs(),
+                    )
+                else:
+                    kernel32 = ctypes.windll.kernel32
+                    handle = kernel32.OpenProcess(0x0001, False, int(pid))
+                    if handle:
+                        try:
+                            kernel32.TerminateProcess(handle, 1)
+                        finally:
+                            kernel32.CloseHandle(handle)
             else:
                 os.kill(pid, sig)
         except (OSError, subprocess.SubprocessError):
@@ -402,20 +438,33 @@ def _monitor_layers(
     exited: dict[int, int] = {}
     while True:
         # Reap orphaned layers (reparented to subreaper daemon on Linux).
-        while True:
-            try:
-                pid, status = os.waitpid(-1, os.WNOHANG)
-            except (ChildProcessError, OSError):
-                break
-            if pid <= 0:
-                break
-            if os.WIFEXITED(status):
-                code = os.WEXITSTATUS(status)
-            elif os.WIFSIGNALED(status):
-                code = -os.WTERMSIG(status)
-            else:
-                code = 1
-            exited[pid] = code
+        # Windows has no waitpid/WNOHANG; query process handles instead.
+        if os.name == "nt":  # pragma: no cover - Windows path
+            for name, pid in pids.items():
+                if pid in exited:
+                    continue
+                alive, code = _windows_process_status(pid)
+                if not alive:
+                    exited[pid] = (
+                        code
+                        if code is not None
+                        else (0 if name in {"frontend", "chromium"} else 1)
+                    )
+        elif hasattr(os, "waitpid") and hasattr(os, "WNOHANG"):
+            while True:
+                try:
+                    pid, status = os.waitpid(-1, os.WNOHANG)
+                except (ChildProcessError, OSError):
+                    break
+                if pid <= 0:
+                    break
+                if os.WIFEXITED(status):
+                    code = os.WEXITSTATUS(status)
+                elif os.WIFSIGNALED(status):
+                    code = -os.WTERMSIG(status)
+                else:
+                    code = 1
+                exited[pid] = code
         if shutdown_state.get("requested"):
             _stop_layers(launch.pgid, launch.pids)
             return True, None

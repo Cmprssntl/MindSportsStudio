@@ -17,8 +17,8 @@ if str(CODE) not in sys.path:
     sys.path.insert(0, str(CODE))
 
 from mindsports.browser import (  # noqa: E402
-    CHROME_HEADLESS_SHELL_VERSION,
     bundled_browser_path,
+    bundled_browser_version,
     bundled_platform_key,
 )
 
@@ -49,13 +49,16 @@ def check(root: Path | None = None) -> int:
     if not licenses.is_file():
         sys.stderr.write(f"[ERROR] bundled Chromium license file missing: {licenses}\n")
         return 1
-    version_file = bundle_root(base) / "VERSION"
+    version_file = bundle_root(base) / (
+        "VERSION.win64" if platform_key == "win64" else "VERSION"
+    )
     version = (
         version_file.read_text(encoding="utf-8").strip()
         if version_file.is_file()
-        else CHROME_HEADLESS_SHELL_VERSION
+        else bundled_browser_version(platform_key)
     )
-    print(f"Bundled Chromium ready: {path} (Debian chromium-headless-shell {version})")
+    label = "Chrome for Testing headless shell" if platform_key == "win64" else "Debian chromium-headless-shell"
+    print(f"Bundled Chromium ready: {path} ({label} {version})")
     return 0
 
 

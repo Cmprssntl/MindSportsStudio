@@ -39,10 +39,10 @@ MindSportsStudio/
 ├── bin/                      # 守护进程入口可执行文件 + 状态文件（daemon.lock、firmware.hash、
 │                             # modified、pending.json、partition.json、version.json、installer.lock）
 ├── lib/                      # 仅大型、基本不变的外部程序与许可证说明
-│   ├── chrome-headless-shell/  # Linux x86_64 无头 Chromium + 运行时库 + licenses/
+│   ├── chrome-headless-shell/  # Linux x86_64 无头 Chromium（linux64/）+ Windows 构建（win64/）+ licenses/
 │   ├── stockfish/            # 本地提供的 Stockfish 19（gitignore）
 │   ├── python/               # 可选随附 Python 运行时/依赖（含 python-chess）
-│   └── licenses/             # 已迁入固件资源资产的许可证/来源说明（espeak-ng、lichess-sfx）
+│   └── licenses/             # 许可证/来源说明（espeak-ng、lichess-sfx、python-chess）
 ├── firmware/                 # 单份固件载荷（仓库中）；运行时生成 firmware/A、firmware/B 两个槽
 │   ├── code/                 # boot.py、main.py、tk.py 与 mindsports Python 包
 │   └── resources/            # 构建产物 renderer/（index.html、assets、pieces）、chess/ 图标、
@@ -59,7 +59,7 @@ MindSportsStudio/
 │   │                         # chromium-profile/、update-status.json、data.freeze、control/
 │   └── ota/<txn>/            # OTA 下载、解压、事务备份与测试临时数据
 ├── renderer/                 # 渲染层 TypeScript + Vite 源码（开发用）
-├── scripts/                  # 构建/校验脚本
+├── scripts/                  # 构建/校验/发布打包脚本
 ├── tests/                    # 测试
 ├── run.sh                    # 启动入口
 ├── pyproject.toml
@@ -271,7 +271,33 @@ python3 -m unittest discover -s tests -v
 
 # 直接调试单个进程
 PYTHONPATH=firmware/code python3 -m mindsports.backend --runtime-dir /tmp/mss
+
+# 构建四个发布包（输出到 dist/release/，同时生成 SHA256SUMS）
+python3 scripts/package_release.py --targets all
 ```
+
+#### 发布包构建（1.0.0）
+
+`scripts/package_release.py` 一次生成并校验四个自包含版本，均随包携带 Python 3.12
+解释器（含 Tk 与 `python-chess`）、对应平台的 Chromium headless shell、Stockfish 19、
+eSpeak NG 语音引擎、全部语言文件与 A/B 固件槽：
+
+| 产物 | 说明 |
+| --- | --- |
+| `MindSportsStudio-<版本>-windows-x64-setup.exe` | Windows 每用户安装包（NSIS，`%LOCALAPPDATA%\Programs\MindSportsStudio`，带开始菜单/桌面快捷方式与卸载器） |
+| `MindSportsStudio-<版本>-windows-x64-portable.zip` | Windows 便携压缩包，解压后运行 `MindSportsStudio.exe`，数据保存在目录内 `data/` |
+| `mindsportsstudio_<版本>_amd64.deb` | Debian/Ubuntu 安装包：程序安装到 `/opt/mindsportsstudio`，`/usr/bin/mindsportsstudio` 启动器首次运行时把固件与状态复制到 `~/.local/share/MindSportsStudio/runtime/`，并链接共享的 `lib/` |
+| `MindSportsStudio-<版本>-linux-x64-portable.tar.xz` | Linux 便携归档，解压后运行 `./run.sh` 或 `./MindSportsStudio`，数据保存在目录内 `data/` |
+
+构建前提：已执行 `./scripts/build_renderer.sh`；Linux 上需要 `uv`（自动准备可重定位
+Python 3.12 与 PyInstaller 构建守护进程）、`wine`（交叉构建 Windows 守护进程与
+Python 运行时）、`7z`、`dpkg-deb`、`tar`/`xz`、`zip`；NSIS 在缺失时会通过 `apt-get
+download nsis nsis-common` 解包到 `tmp/packaging/nsis/` 而不需要 root。可单独构建
+`--targets windows-portable|windows-installer|deb|linux-portable`，`--skip-build` 复用
+已暂存的目录。可通过 `MINDSPORTS_LINUX_PYTHON` 与 `MINDSPORTS_WIN_PYTHON_BUILD` 覆盖
+内置的 Python 运行时来源。Windows 构建会把 eSpeak NG 的 MSI 资产整理为
+`espeak-ng.exe` + `libespeak-ng.dll`（同时保留 `libespeak_ng.dll` 兼容名）并复用
+`espeak-ng-data/` 语音数据。
 
 可用子命令：`PYTHONPATH=firmware/code python3 -m mindsports [daemon|boot|backend|frontend] [参数]`
 （`./run.sh` 会自动设置 `MINDSPORTS_ROOT` 与 `PYTHONPATH`）。OTA 安装器模式：
